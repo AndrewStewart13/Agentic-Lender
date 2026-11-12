@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+
+    match /users/{uid}/applications/{applicationId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && request.resource.data.ownerUid == uid
+        && request.resource.data.status == "DRAFT";
+      allow update: if isOwner(uid)
+        && resource.data.ownerUid == uid
+        && request.resource.data.ownerUid == uid
+        && request.resource.data.status == resource.data.status;
+      allow delete: if false;
+    }
+
+    match /supportRequests/{requestId} {
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 4000;
+      allow read, update, delete: if false;
+    }
+
+    match /reviews/{reviewId} {
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.review is string
+        && request.resource.data.review.size() <= 1000;
+      allow read: if false;
+      allow update, delete: if false;
+    }
+
+    match /messages/{applicationId}/items/{messageId} {
+      // Tighten this rule to verify assignment through a trusted backend before production.
+      allow create: if signedIn()
+        && request.resource.data.senderUid == request.auth.uid
+        && request.resource.data.body is string
+        && request.resource.data.body.size() > 0
+        && request.resource.data.body.size() <= 2000;
+      allow read: if false;
+      allow update, delete: if false;
+    }
+
+    match /paymentRecords/{recordId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}
