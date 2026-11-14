@@ -126,3 +126,73 @@ export async function createIntegratedLoan(
     throw error;
   }
 }
+
+
+type LoanStatus =
+  | "Approved"
+  | "Active"
+  | "Repaid"
+  | "Defaulted"
+  | "Cancelled";
+
+export async function updateIntegratedLoanStatus(
+  loanId: string,
+  newStatus: LoanStatus
+) {
+  if (!loanId) {
+    throw new Error("Loan ID is required.");
+  }
+
+  const loanRef = db.collection("loans").doc(loanId);
+  const loanSnapshot = await loanRef.get();
+
+  if (!loanSnapshot.exists) {
+    throw new Error("Loan not found in Firestore.");
+  }
+
+  const loanData = loanSnapshot.data()!;
+
+  if (loanData.blockchain?.status !== "confirmed") {
+    throw new Error("Loan is not confirmed on the blockchain.");
+  }
+
+  const statusValues: Record<LoanStatus, number> = {
+    Approved: 1,
+    Active: 2,
+    Repaid: 3,
+    Defaulted: 4,
+    Cancelled: 5
+  };
+
+  const loanIdHash = ethers.id(loanId);
+  const registry = loanRegistry as any;
+
+  // Submit the status update to the blockchain
+  const transaction = await registry.updateLoanStatus(
+    loanIdHash,
+    statusValues[newStatus]
+  );
+
+  const receipt = await transaction.wait();
+
+  if (!receipt || receipt.status !== 1) {
+    throw new Error("Blockchain status update failed.");
+  }
+
+  // Update Firestore only after blockchain confirmation
+  await loanRef.update({
+    status: newStatus,
+    "blockchain.lastStatusTransactionHash": receipt.hash,
+    "blockchain.lastStatusBlockNumber": receipt.blockNumber,
+    updatedAt: FieldValue.serverTimestamp()
+  });
+
+  return {
+    success: true,
+    loanId,
+    newStatus,
+    transactionHash: receipt.hash,
+    blockNumber: receipt.blockNumber
+  };
+}
+
