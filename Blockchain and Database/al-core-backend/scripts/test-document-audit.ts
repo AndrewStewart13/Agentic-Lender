@@ -4,9 +4,9 @@ import { loanRegistry } from "../src/blockchain/loanRegistry.js";
 import { ethers } from "ethers";
 
 async function main() {
-    const loanId = "LOAN-TEST-005";
+    const loanId = "LOAN-TEST-006";
 
-    const borrowerId = ethers.id("BORROWER-TEST-005");
+    const borrowerId = ethers.id("BORROWER-TEST-006");
 
     console.log("Creating test loan on the new contract...");
 
