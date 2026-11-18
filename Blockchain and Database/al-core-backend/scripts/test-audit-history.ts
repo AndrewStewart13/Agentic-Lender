@@ -1,7 +1,7 @@
 import { getLoanAuditHistory } from "../src/services/documentAuditService.js";
 
 async function main() {
-  const loanId = "LOAN-TEST-005";
+  const loanId = "LOAN-TEST-006";
 
   console.log(`Retrieving audit history for ${loanId}...\n`);
 
