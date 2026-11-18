@@ -66,3 +66,39 @@ export async function registerDocumentHash(
   };
 }
 
+
+/**
+ * Verifies that a document matches the hash registered on the blockchain.
+ */
+export async function verifyDocument(
+  loanId: string,
+  documentType: AuditDocumentType,
+  document: Buffer
+) {
+  if (!loanId.trim()) {
+    throw new Error("Loan ID cannot be empty.");
+  }
+
+  const submittedHash = calculateDocumentHash(document);
+  const blockchainLoanId = ethers.id(loanId);
+  const typeNumber = documentTypeMap[documentType];
+
+  const registeredHash = await loanRegistry.getDocumentHash(
+    blockchainLoanId,
+    typeNumber
+  );
+
+  const isValid =
+    submittedHash.toLowerCase() === registeredHash.toLowerCase();
+
+  return {
+    loanId,
+    documentType,
+    submittedHash,
+    registeredHash,
+    isValid,
+    status: isValid ? "VALID" : "INVALID",
+  };
+}
+
+
