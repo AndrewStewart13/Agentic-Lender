@@ -252,4 +252,86 @@ describe("LoanRegistry", function () {
       expect(loan.status).to.equal(5);
     });
   });
+
+
+  describe("Document audit trail", function () {
+    it("registers and retrieves a credit memo hash", async function () {
+      const { registry } = await deployRegistry();
+      const { loanId } = await createTestLoan(registry);
+
+      const documentHash = ethers.id("credit-memo-test");
+
+      await expect(
+        registry.registerDocumentHash(loanId, 0, documentHash)
+      ).to.emit(registry, "DocumentHashRegistered");
+
+      const storedHash = await registry.getDocumentHash(loanId, 0);
+
+      expect(storedHash).to.equal(documentHash);
+    });
+
+    it("supports all three document types", async function () {
+      const { registry } = await deployRegistry();
+      const { loanId } = await createTestLoan(registry);
+
+      const hashes = [
+        ethers.id("credit-memo"),
+        ethers.id("property-valuation"),
+        ethers.id("underwriter-approval")
+      ];
+
+      for (let i = 0; i < 3; i++) {
+        await registry.registerDocumentHash(loanId, i, hashes[i]);
+        expect(await registry.getDocumentHash(loanId, i))
+          .to.equal(hashes[i]);
+      }
+    });
+
+    it("prevents duplicate document registration", async function () {
+      const { registry } = await deployRegistry();
+      const { loanId } = await createTestLoan(registry);
+
+      const documentHash = ethers.id("credit-memo");
+
+      await registry.registerDocumentHash(loanId, 0, documentHash);
+
+      await expect(
+        registry.registerDocumentHash(loanId, 0, documentHash)
+      ).to.be.revertedWith("Document already registered");
+    });
+
+    it("rejects an empty document hash", async function () {
+      const { registry } = await deployRegistry();
+      const { loanId } = await createTestLoan(registry);
+
+      await expect(
+        registry.registerDocumentHash(loanId, 0, ethers.ZeroHash)
+      ).to.be.revertedWith("Invalid document hash");
+    });
+
+    it("prevents unauthorised document registration", async function () {
+      const { registry, otherAccount } = await deployRegistry();
+      const { loanId } = await createTestLoan(registry);
+
+      await expect(
+        registry.connect(otherAccount).registerDocumentHash(
+          loanId,
+          0,
+          ethers.id("unauthorised-document")
+        )
+      ).to.be.revertedWith("Not authorised");
+    });
+
+    it("rejects retrieval of an unregistered document", async function () {
+      const { registry } = await deployRegistry();
+      const { loanId } = await createTestLoan(registry);
+
+      await expect(
+        registry.getDocumentHash(loanId, 0)
+      ).to.be.revertedWith("Document not registered");
+    });
+  });
+
+
+
 });
