@@ -1,5 +1,9 @@
 
 import { createHash } from "node:crypto";
+import { loanRegistry } from "../blockchain/loanRegistry.js";
+import { db } from "../firebase/firebaseAdmin.js";
+import { FieldValue } from "firebase-admin/firestore";
+import { ethers } from "ethers";
 
 /**
  * Calculates a SHA-256 hash of a document.
@@ -14,9 +18,6 @@ export function calculateDocumentHash(document: Buffer): string {
   return "0x" + createHash("sha256").update(document).digest("hex");
 }
 
-
-import { ethers } from "ethers";
-import { loanRegistry } from "../blockchain/loanRegistry.js";
 
 export type AuditDocumentType =
   | "CreditMemo"
@@ -56,6 +57,23 @@ export async function registerDocumentHash(
   if (!receipt || receipt.status !== 1) {
     throw new Error("Document hash registration failed.");
   }
+
+    // Save audit metadata in Firestore
+  const auditRef = db
+    .collection("loans")
+    .doc(loanId)
+    .collection("auditTrail")
+    .doc(documentType);
+
+  await auditRef.set({
+    documentType,
+    documentHash,
+    transactionHash: receipt.hash,
+    blockNumber: receipt.blockNumber,
+    network: "localhost",
+    registrationStatus: "confirmed",
+    registeredAt: FieldValue.serverTimestamp(),
+  });
 
   return {
     loanId,
