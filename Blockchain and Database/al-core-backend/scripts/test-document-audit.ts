@@ -1,4 +1,23 @@
+/*
+This script tests the blockchain-backed document audit functionality for a test loan 
+(LOAN-TEST-006)
 
+It processes three document types:
+  - CreditMemo
+  - PropertyValuation
+  - UnderwriterApproval
+
+  For each document, the script:
+1. Checks that the test loan exists on the blockchain and creates it
+    if it does not already exist.
+2. Registers the document's cryptographic hash on the blockchain
+    if it has not already been registered.
+3. Verifies the document by comparing its submitted hash with the
+    hash stored on the blockchain.
+4. Saves the verification result and history in Firestore.
+
+iT skips PropertyValuation registration because it has already been registered
+*/
 import { registerDocumentHash, verifyDocument, type AuditDocumentType, } from "../src/services/documentAuditService.js";
 import { loanRegistry } from "../src/blockchain/loanRegistry.js";
 import { ethers } from "ethers";
@@ -28,9 +47,6 @@ async function main() {
     } else {
     console.log("Test loan already exists.");
     }
-
-    const documentType = "PropertyValuation";
-
     
     // Define the three document types that belong to this loan.
     const documents: {
