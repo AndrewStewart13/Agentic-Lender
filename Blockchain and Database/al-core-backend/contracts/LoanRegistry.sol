@@ -29,6 +29,14 @@ contract LoanRegistry {
         Cancelled
     }
 
+    
+    // 
+    enum DocumentType {
+        CreditMemo,
+        PropertyValuation,
+        UnderwriterApproval
+    }
+
     // loanId                       A unique identifier for the loan note
     // borrowerPublicId             A identifier for the borrower
     // loanType                     Mortgage or HELOC.
@@ -52,6 +60,12 @@ contract LoanRegistry {
     mapping(bytes32 => LoanNote) private loanNotes;     // link the loan ID to the full loan record
     mapping(bytes32 => bool) public loanExists;         // has loan ID has already been used.
 
+    // Stores document hashes for each loan and document type
+    mapping(bytes32 => mapping(DocumentType => bytes32)) private documentHashes;
+
+    // Tracks whether a document hash has been registered
+    mapping(bytes32 => mapping(DocumentType => bool)) public documentExists;
+
     event LoanNoteCreated(
         bytes32 indexed loanId,
         bytes32 indexed borrowerPublicId,
@@ -65,6 +79,20 @@ contract LoanRegistry {
         bytes32 indexed loanId,
         LoanStatus oldStatus,
         LoanStatus newStatus
+    );
+
+    // Once a document hash is registered, this event records:
+    //    - Which loan it belongs to.
+    //    - Which document type it represents.
+    //    - The SHA-256 hash.
+    //    - Who registered it.
+    //    - When it was registered.
+    event DocumentHashRegistered(
+        bytes32 indexed loanId,
+        DocumentType indexed documentType,
+        bytes32 documentHash,
+        address indexed registeredBy,
+        uint256 registeredAt
     );
 
     modifier onlyOwner() {
@@ -153,6 +181,55 @@ contract LoanRegistry {
         note.updatedAt = block.timestamp;
 
         emit LoanStatusUpdated(loanId, oldStatus, newStatus);
+    }
+
+
+    // What this fucntion does:
+    //  Checks that the loan exists.
+    //  Rejects an empty document hash.
+    //  Prevents the same document type being registered twice for one loan.
+    //  Stores the hash permanently in the contract.
+    //  Emits an event containing the registration details.
+    function registerDocumentHash(
+        bytes32 loanId,
+        DocumentType documentType,
+        bytes32 documentHash
+    ) external onlyOwner {
+        require(loanExists[loanId], "Loan does not exist");
+        require(documentHash != bytes32(0), "Invalid document hash");
+        require(
+            !documentExists[loanId][documentType],
+            "Document already registered"
+        );
+
+        documentHashes[loanId][documentType] = documentHash;
+        documentExists[loanId][documentType] = true;
+
+        emit DocumentHashRegistered(
+            loanId,
+            documentType,
+            documentHash,
+            msg.sender,
+            block.timestamp
+        );
+    }
+
+
+    // What this function does:
+    //  Checks that the loan exists.
+    //  Checks that the document has been registered.
+    //  Returns the stored document hash
+    function getDocumentHash(
+        bytes32 loanId,
+        DocumentType documentType
+    ) external view returns (bytes32) {
+        require(loanExists[loanId], "Loan does not exist");
+        require(
+            documentExists[loanId][documentType],
+            "Document not registered"
+        );
+
+        return documentHashes[loanId][documentType];
     }
 
 
