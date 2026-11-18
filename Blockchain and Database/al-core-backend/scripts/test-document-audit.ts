@@ -1,7 +1,8 @@
 
-import { registerDocumentHash } from "../src/services/documentAuditService.js";
+import { registerDocumentHash, verifyDocument, type AuditDocumentType, } from "../src/services/documentAuditService.js";
 import { loanRegistry } from "../src/blockchain/loanRegistry.js";
 import { ethers } from "ethers";
+
 
 async function main() {
     const loanId = "LOAN-TEST-006";
@@ -30,38 +31,81 @@ async function main() {
 
     const documentType = "PropertyValuation";
 
-    // Sample text representing a final credit memo.
-    const sampleDocument = Buffer.from(
-        "AL-Core test property valuation for LOAN-TEST-005. Version 1.",
-        "utf8"
-    );
+    
+    // Define the three document types that belong to this loan.
+    const documents: {
+            documentType: AuditDocumentType;
+            content: string;
+            alreadyRegistered: boolean;
+        }[] = [
+        {
+            // Credit memo document
+            documentType: "CreditMemo",
+            content: "AL-Core test credit memo for LOAN-TEST-006. Version 1.",
 
-    console.log("Registering document audit hash...");
+            // This document has not been registered yet.
+            alreadyRegistered: false,
+        },
+        {
+            // Property valuation document
+            documentType: "PropertyValuation",
 
-    const result = await registerDocumentHash(
-        loanId,
-        documentType,
-        sampleDocument
-    );
+            // Keep this text exactly the same as the original registered document.
+            // Changing even one character would produce a different hash.
+            content: "AL-Core test property valuation for LOAN-TEST-005. Version 1.",
 
-    console.log("Document hash registered successfully!");
-    console.log("Loan ID:", result.loanId);
-    console.log("Document type:", result.documentType);
-    console.log("SHA-256 hash:", result.documentHash);
-    console.log("Transaction hash:", result.transactionHash);
-    console.log("Block number:", result.blockNumber);
+            // This document is already registered on the blockchain.
+            alreadyRegistered: true,
+        },
+        {
+            // Underwriter approval document
+            documentType: "UnderwriterApproval",
+            content: "AL-Core test underwriter approval for LOAN-TEST-006. Version 1.",
 
-    // Read the hash back from the smart contract.
-    const storedHash = await loanRegistry.getDocumentHash(
-        ethers.id(loanId),
-        1
-    );
+            // This document has not been registered yet.
+            alreadyRegistered: false,
+        },
+    ];
 
-    console.log("Stored blockchain hash:", storedHash);
-    console.log(
-        "Hash verification:",
-        storedHash === result.documentHash ? "PASSED" : "FAILED"
-    );
+    // Process each document one at a time.
+    for (const document of documents) {
+
+        // Convert the document's text into a Buffer before hashing.
+        const sampleDocument = Buffer.from(document.content, "utf8");
+
+        console.log(`\nProcessing ${document.documentType}...`);
+
+        // Only register documents that have not already been registered.
+        // This avoids the blockchain's "Document already registered" error.
+        if (!document.alreadyRegistered) {
+
+            // Register the document's hash on the blockchain
+            // and save its registration details in Firestore.
+            const registration = await registerDocumentHash(
+                loanId,
+                document.documentType,
+                sampleDocument
+            );
+
+            console.log("Registration complete:", registration);
+
+        } else {
+
+            // PropertyValuation was registered previously, so skip registration.
+            console.log("Already registered. Skipping registration.");
+        }
+
+        // Verify the document by comparing its calculated hash
+        // against the hash stored on the blockchain.
+        const verification = await verifyDocument(
+            loanId,
+            document.documentType,
+            sampleDocument
+        );
+
+        // Display the verification result in the terminal.
+        console.log("Verification result:", verification);
+    }
 }
 
 main().catch((error) => {
