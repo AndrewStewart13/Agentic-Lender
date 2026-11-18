@@ -134,4 +134,43 @@ export async function verifyDocument(
   };
 }
 
+/**
+ * Retrieves the document audit history for a loan.
+ */
+export async function getLoanAuditHistory(loanId: string) {
+  if (!loanId.trim()) {
+    throw new Error("Loan ID cannot be empty.");
+  }
+
+  const auditSnapshot = await db
+    .collection("loans")
+    .doc(loanId)
+    .collection("auditTrail")
+    .get();
+
+  const auditHistory = [];
+
+  for (const auditDoc of auditSnapshot.docs) {
+    const auditData = auditDoc.data();
+
+    const verificationSnapshot = await auditDoc.ref
+      .collection("verificationHistory")
+      .orderBy("verifiedAt", "desc")
+      .get();
+
+    const verifications = verificationSnapshot.docs.map((doc) => ({
+      id: doc.id,
+      ...doc.data(),
+    }));
+
+    auditHistory.push({
+      documentType: auditDoc.id,
+      ...auditData,
+      verifications,
+    });
+  }
+
+  return auditHistory;
+}
+
 
