@@ -109,6 +109,20 @@ export async function verifyDocument(
   const isValid =
     submittedHash.toLowerCase() === registeredHash.toLowerCase();
 
+  const verificationRef = await db
+  .collection("loans")
+  .doc(loanId)
+  .collection("auditTrail")
+  .doc(documentType)
+  .collection("verificationHistory")
+  .add({
+    documentType,
+    submittedHash,
+    registeredHash,
+    result: isValid ? "VALID" : "INVALID",
+    verifiedAt: FieldValue.serverTimestamp(),
+  });
+
   return {
     loanId,
     documentType,
@@ -116,6 +130,7 @@ export async function verifyDocument(
     registeredHash,
     isValid,
     status: isValid ? "VALID" : "INVALID",
+    verificationId: verificationRef.id,
   };
 }
 
