@@ -3,11 +3,11 @@ import { updateIntegratedLoanStatus } from "../src/services/integratedLoanServic
 import { db } from "../src/firebase/firebaseAdmin.js";
 
 async function main() {
-  console.log("Approving LOAN-TEST-002...");
+  console.log("Approving LOAN-TEST-005...");
 
   const result = await updateIntegratedLoanStatus(
-    "LOAN-TEST-002",
-    "Approved"
+    "LOAN-TEST-005",
+    "Repaid"
   );
 
   console.log("Loan status updated successfully!");
@@ -18,7 +18,7 @@ async function main() {
 
   // Verify the Firestore record
   const loan = await db.collection("loans")
-    .doc("LOAN-TEST-002")
+    .doc("LOAN-TEST-005")
     .get();
 
   console.log("Firestore status:", loan.data()?.status);
