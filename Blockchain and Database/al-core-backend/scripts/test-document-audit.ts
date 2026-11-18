@@ -28,11 +28,11 @@ async function main() {
     console.log("Test loan already exists.");
     }
 
-    const documentType = "CreditMemo";
+    const documentType = "PropertyValuation";
 
     // Sample text representing a final credit memo.
     const sampleDocument = Buffer.from(
-        "AL-Core test credit memo for LOAN-TEST-005. Version 1.",
+        "AL-Core test property valuation for LOAN-TEST-005. Version 1.",
         "utf8"
     );
 
@@ -54,7 +54,7 @@ async function main() {
     // Read the hash back from the smart contract.
     const storedHash = await loanRegistry.getDocumentHash(
         ethers.id(loanId),
-        0
+        1
     );
 
     console.log("Stored blockchain hash:", storedHash);
