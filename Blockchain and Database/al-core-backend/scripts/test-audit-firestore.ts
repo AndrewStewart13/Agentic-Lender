@@ -5,46 +5,65 @@ import { ethers } from "ethers";
 
 async function main() {
   const loanId = "LOAN-TEST-005";
-  const documentType = "PropertyValuation";
 
-  console.log("Checking blockchain audit record...");
+  const documentTypes = [
+    { name: "CreditMemo", index: 0 },
+    { name: "PropertyValuation", index: 1 },
+    { name: "UnderwriterApproval", index: 2 },
+  ];
 
-  const blockchainHash = await loanRegistry.getDocumentHash(
-    ethers.id(loanId),
-    1
-  );
+  console.log(`Checking audit records for ${loanId}...`);
 
-  console.log("Blockchain hash:", blockchainHash);
+  for (const documentType of documentTypes) {
+    console.log("\n-----------------------------------");
+    console.log("Document type:", documentType.name);
 
-  console.log("\nChecking Firestore audit record...");
+    try {
+      // Check blockchain
+      const blockchainHash = await loanRegistry.getDocumentHash(
+        ethers.id(loanId),
+        documentType.index
+      );
 
-  const auditDoc = await db
-    .collection("loans")
-    .doc(loanId)
-    .collection("auditTrail")
-    .doc(documentType)
-    .get();
+      console.log("Blockchain hash:", blockchainHash);
 
-  if (!auditDoc.exists) {
-    console.log("No Firestore audit record found.");
-    console.log("The blockchain registration succeeded, but the Firestore write may not have completed.");
-    return;
+      // Check Firestore
+      const auditDoc = await db
+        .collection("loans")
+        .doc(loanId)
+        .collection("auditTrail")
+        .doc(documentType.name)
+        .get();
+
+      if (!auditDoc.exists) {
+        console.log("Firestore record: NOT FOUND");
+        console.log("Hash comparison: NOT CHECKED");
+        continue;
+      }
+
+      const auditData = auditDoc.data();
+
+      console.log("Firestore record: FOUND");
+      console.log("Document hash:", auditData?.documentHash);
+      console.log("Transaction hash:", auditData?.transactionHash);
+      console.log("Block number:", auditData?.blockNumber);
+
+      console.log(
+        "Hash comparison:",
+        auditData?.documentHash?.toLowerCase() ===
+          blockchainHash.toLowerCase()
+          ? "PASSED"
+          : "FAILED"
+      );
+    } catch (error) {
+      console.log(
+        "Could not verify this document type:",
+        error instanceof Error ? error.message : error
+      );
+    }
   }
 
-  const auditData = auditDoc.data();
-
-  console.log("Firestore audit record found!");
-  console.log("Document type:", auditData?.documentType);
-  console.log("Document hash:", auditData?.documentHash);
-  console.log("Transaction hash:", auditData?.transactionHash);
-  console.log("Block number:", auditData?.blockNumber);
-
-  console.log(
-    "\nHash comparison:",
-    auditData?.documentHash === blockchainHash
-      ? "PASSED"
-      : "FAILED"
-  );
+  console.log("\nAudit Firestore test complete.");
 }
 
 main().catch((error) => {
