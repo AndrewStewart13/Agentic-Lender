@@ -109,7 +109,21 @@ export async function verifyDocument(
   const isValid =
     submittedHash.toLowerCase() === registeredHash.toLowerCase();
 
-  const verificationRef = await db
+    const auditRef = db
+        .collection("loans")
+        .doc(loanId)
+        .collection("auditTrail")
+        .doc(documentType);
+
+        await auditRef.set(
+        {
+            documentType,
+            registeredHash,
+        },
+        { merge: true }
+    );
+  
+    const verificationRef = await db
   .collection("loans")
   .doc(loanId)
   .collection("auditTrail")
@@ -148,6 +162,11 @@ export async function getLoanAuditHistory(loanId: string) {
     .collection("auditTrail")
     .get();
 
+    console.log(
+        "Audit documents found:",
+        auditSnapshot.docs.map((doc) => doc.id)
+    );
+
   const auditHistory = [];
 
   for (const auditDoc of auditSnapshot.docs) {
@@ -157,6 +176,11 @@ export async function getLoanAuditHistory(loanId: string) {
       .collection("verificationHistory")
       .orderBy("verifiedAt", "desc")
       .get();
+    
+    console.log(
+        `Verifications for ${auditDoc.id}:`,
+        verificationSnapshot.size
+    );
 
     const verifications = verificationSnapshot.docs.map((doc) => ({
       id: doc.id,

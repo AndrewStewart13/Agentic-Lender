@@ -6,8 +6,9 @@ async function main() {
   console.log(`Retrieving audit history for ${loanId}...\n`);
 
   const history = await getLoanAuditHistory(loanId);
+  const typedHistory = history as any[];
 
-  for (const document of history) {
+  for (const document of typedHistory) {
     console.log("-----------------------------------");
     console.log("Document type:", document.documentType);
     console.log("Document hash:", document.documentHash);
