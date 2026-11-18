@@ -59,21 +59,25 @@ export async function registerDocumentHash(
   }
 
     // Save audit metadata in Firestore
-  const auditRef = db
-    .collection("loans")
-    .doc(loanId)
-    .collection("auditTrail")
-    .doc(documentType);
+    const auditRef = db
+        .collection("loans")
+        .doc(loanId)
+        .collection("auditTrail")
+        .doc(documentType);
 
-  await auditRef.set({
-    documentType,
-    documentHash,
-    transactionHash: receipt.hash,
-    blockNumber: receipt.blockNumber,
-    network: "localhost",
-    registrationStatus: "confirmed",
-    registeredAt: FieldValue.serverTimestamp(),
-  });
+    
+        await auditRef.set(
+    {
+        documentType,
+        documentHash,
+        transactionHash: receipt.hash,
+        blockNumber: receipt.blockNumber,
+        network: "localhost",
+        registrationStatus: "confirmed",
+        registeredAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+    );
 
   return {
     loanId,
