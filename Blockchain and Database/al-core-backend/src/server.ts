@@ -1,5 +1,6 @@
 import express from "express";
 import loanRoutes from "./routes/loanRoutes.js";
+import documentAuditRoutes from "./routes/documentAuditRoutes.js";
 
 const app = express();
 
@@ -11,6 +12,7 @@ app.use(express.json());
 // Loan API routes.
 console.log("Registering loan routes at /api/loans");
 app.use("/api/loans", loanRoutes);
+app.use("/api/loans", documentAuditRoutes);
 
 // Basic API health-check endpoint.
 app.get("/api/health", (req, res) => {
