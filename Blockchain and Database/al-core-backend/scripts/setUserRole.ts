@@ -1,6 +1,6 @@
 
 import { getAuth } from "firebase-admin/auth";
-import "../src/firebase/firebaseAdmin.js";
+import { firebaseApp } from "../src/firebase/firebaseAdmin.js";
 
 async function main() {
     const email = process.argv[2];
@@ -18,11 +18,10 @@ async function main() {
         throw new Error("Invalid role.");
     }
 
-    const user = await getAuth().getUserByEmail(email);
+    const auth = getAuth(firebaseApp);
+    const user = await auth.getUserByEmail(email);
 
-    await getAuth().setCustomUserClaims(user.uid, {
-        role
-    });
+    await auth.setCustomUserClaims(user.uid, { role });
 
     console.log(`Assigned role '${role}' to ${email}`);
 }
