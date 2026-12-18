@@ -1,3 +1,4 @@
+
 import type { Request, Response } from "express";
 import { db } from "../firebase/firebaseAdmin.js";
 import {
@@ -43,9 +44,16 @@ interface ListLoansQuery {
 }
 
 // --------------------------------------------------
+// Helper: get authenticated Firebase UID
+// --------------------------------------------------
+
+function getActorUid(req: Request): string | null {
+    return req.user?.uid ?? null;
+}
+
+// --------------------------------------------------
 // POST /api/loans
-// Create a loan in Firestore and register it
-// on the blockchain.
+// Create loan in Firestore and register on blockchain.
 // --------------------------------------------------
 
 export async function createLoan(
@@ -53,8 +61,15 @@ export async function createLoan(
     res: Response
 ) {
     try {
-        // Use the validated request body when validation
-        // middleware has been applied.
+        const actorUid = getActorUid(req);
+
+        if (!actorUid) {
+            return res.status(401).json({
+                success: false,
+                message: "Authenticated user information is missing."
+            });
+        }
+
         const body = (
             res.locals.validatedBody ?? req.body
         ) as CreateLoanBody;
@@ -68,10 +83,9 @@ export async function createLoan(
             termMonths
         } = body;
 
-        // Validate required fields.
         if (
-            !loanId ||
-            !borrowerPublicId ||
+            !loanId?.trim() ||
+            !borrowerPublicId?.trim() ||
             !loanType ||
             principalAmount === undefined ||
             aprBps === undefined ||
@@ -83,7 +97,6 @@ export async function createLoan(
             });
         }
 
-        // Validate loan type.
         if (!["Mortgage", "HELOC"].includes(loanType)) {
             return res.status(400).json({
                 success: false,
@@ -91,8 +104,6 @@ export async function createLoan(
             });
         }
 
-        // Principal amount must be a positive integer
-        // represented as a string in cents.
         if (
             typeof principalAmount !== "string" ||
             !/^\d+$/.test(principalAmount) ||
@@ -104,7 +115,6 @@ export async function createLoan(
             });
         }
 
-        // Validate APR.
         if (
             !Number.isInteger(aprBps) ||
             aprBps < 0 ||
@@ -116,25 +126,25 @@ export async function createLoan(
             });
         }
 
-        // Validate loan term.
         if (
             !Number.isInteger(termMonths) ||
-            termMonths <= 0
+            termMonths <= 0 ||
+            termMonths > 600
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Loan term must be a positive number of months."
+                message: "Loan term must be between 1 and 600 months."
             });
         }
 
-        // Call the existing integrated loan service.
         const result = await createIntegratedLoan({
             loanId,
             borrowerPublicId,
             loanType,
             principalAmount: BigInt(principalAmount),
             aprBps,
-            termMonths
+            termMonths,
+            actorUid
         });
 
         return res.status(201).json(result);
@@ -142,7 +152,6 @@ export async function createLoan(
     } catch (error) {
         console.error("Create loan API error:", error);
 
-        // Firestore duplicate document ID.
         const errorCode = (
             error as { code?: string | number }
         )?.code;
@@ -167,11 +176,9 @@ export async function createLoan(
     }
 }
 
-
 // --------------------------------------------------
 // GET /api/loans
-// Retrieve a list of loans from Firestore.
-// Supports optional status and limit filters.
+// Retrieve loans from Firestore.
 // --------------------------------------------------
 
 export async function listLoans(
@@ -186,14 +193,12 @@ export async function listLoans(
         const { status, limit } = queryParams;
 
         let query: FirebaseFirestore.Query =
-        db.collection("loans");
+            db.collection("loans");
 
-        // Optional status filter.
         if (status) {
             query = query.where("status", "==", status);
         }
 
-        // Sort newest loans first and apply a result limit.
         const snapshot = await query
             .orderBy("createdAt", "desc")
             .limit(limit ?? 25)
@@ -220,7 +225,6 @@ export async function listLoans(
     }
 }
 
-
 // --------------------------------------------------
 // GET /api/loans/:loanId
 // Retrieve one loan from Firestore.
@@ -240,18 +244,10 @@ export async function getLoan(
             });
         }
 
-        if (!loanId) {
-            return res.status(400).json({
-                success: false,
-                message: "Loan ID is required."
-            });
-        }
-
-        const loanRef = db
+        const snapshot = await db
             .collection("loans")
-            .doc(loanId);
-
-        const snapshot = await loanRef.get();
+            .doc(loanId)
+            .get();
 
         if (!snapshot.exists) {
             return res.status(404).json({
@@ -278,11 +274,9 @@ export async function getLoan(
     }
 }
 
-
 // --------------------------------------------------
 // PATCH /api/loans/:loanId/status
-// Update loan status on the blockchain first,
-// then update Firestore after confirmation.
+// Update blockchain and Firestore loan status.
 // --------------------------------------------------
 
 export async function updateLoanStatus(
@@ -290,6 +284,15 @@ export async function updateLoanStatus(
     res: Response
 ) {
     try {
+        const actorUid = getActorUid(req);
+
+        if (!actorUid) {
+            return res.status(401).json({
+                success: false,
+                message: "Authenticated user information is missing."
+            });
+        }
+
         const loanId = req.params.loanId;
 
         if (typeof loanId !== "string" || !loanId.trim()) {
@@ -305,22 +308,6 @@ export async function updateLoanStatus(
 
         const { status } = body;
 
-        if (!loanId) {
-            return res.status(400).json({
-                success: false,
-                message: "Loan ID is required."
-            });
-        }
-
-        if (!status) {
-            return res.status(400).json({
-                success: false,
-                message: "A new loan status is required."
-            });
-        }
-
-        // Pending is the initial status assigned during
-        // loan creation. It is not an update operation.
         const allowedStatuses: UpdatableLoanStatus[] = [
             "Approved",
             "Active",
@@ -340,11 +327,10 @@ export async function updateLoanStatus(
             });
         }
 
-        // The integrated service submits the blockchain
-        // transaction and updates Firestore after confirmation.
         const result = await updateIntegratedLoanStatus(
             loanId,
-            status as UpdatableLoanStatus
+            status as UpdatableLoanStatus,
+            actorUid
         );
 
         return res.status(200).json(result);
@@ -376,9 +362,7 @@ export async function updateLoanStatus(
             });
         }
 
-        if (
-            message.toLowerCase().includes("not confirmed")
-        ) {
+        if (message.toLowerCase().includes("not confirmed")) {
             return res.status(409).json({
                 success: false,
                 message
@@ -388,6 +372,62 @@ export async function updateLoanStatus(
         return res.status(500).json({
             success: false,
             message
+        });
+    }
+}
+
+// --------------------------------------------------
+// GET /api/loans/:loanId/audit-events
+// Retrieve loan lifecycle audit events.
+// --------------------------------------------------
+
+export async function getLoanAuditEvents(
+    req: Request,
+    res: Response
+) {
+    try {
+        const loanId = req.params.loanId;
+
+        if (typeof loanId !== "string" || !loanId.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid loan ID is required."
+            });
+        }
+
+        const loanRef = db.collection("loans").doc(loanId);
+        const loanSnapshot = await loanRef.get();
+
+        if (!loanSnapshot.exists) {
+            return res.status(404).json({
+                success: false,
+                message: "Loan not found."
+            });
+        }
+
+        const auditSnapshot = await loanRef
+            .collection("auditEvents")
+            .orderBy("timestamp", "asc")
+            .get();
+
+        const events = auditSnapshot.docs.map((document) => ({
+            id: document.id,
+            ...document.data()
+        }));
+
+        return res.status(200).json({
+            success: true,
+            loanId,
+            count: events.length,
+            events
+        });
+
+    } catch (error) {
+        console.error("Get loan audit events API error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Could not retrieve loan audit events."
         });
     }
 }
