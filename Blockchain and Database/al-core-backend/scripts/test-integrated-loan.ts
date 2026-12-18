@@ -5,13 +5,14 @@ async function main() {
   console.log("Starting integrated loan registration...");
 
   const result = await createIntegratedLoan({
-    loanId: "LOAN-TEST-005",
-    borrowerPublicId: "BORROWER-TEST-005",
+    loanId: "LOAN-TEST-TEST",
+    borrowerPublicId: "BORROWER-TEST-TEST",
     loanType: "Mortgage",
-    principalAmount: 30000000n,
-    aprBps: 575,
-    termMonths: 240
-  });
+    principalAmount: 25000000n,
+    aprBps: 450,
+    termMonths: 240,
+    actorUid: "YOUR_FIREBASE_UID"
+});
 
   console.log("Integrated loan registered successfully!");
   console.log("Loan ID:", result.loanId);
