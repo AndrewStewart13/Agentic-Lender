@@ -4,129 +4,11 @@ import { FieldValue } from "firebase-admin/firestore";
 import { db } from "../firebase/firebaseAdmin.js";
 import { loanRegistry } from "../blockchain/loanRegistry.js";
 
+// --------------------------------------------------
+// Types
+// --------------------------------------------------
+
 type LoanType = "Mortgage" | "HELOC";
-
-interface IntegratedLoanInput {
-  loanId: string;
-  borrowerPublicId: string;
-  loanType: LoanType;
-  principalAmount: bigint;
-  aprBps: number;
-  termMonths: number;
-}
-
-export async function createIntegratedLoan(
-  loan: IntegratedLoanInput
-) {
-  // 1. Validate the loan information
-  if (!loan.loanId || !loan.borrowerPublicId) {
-    throw new Error("Loan ID and borrower ID are required.");
-  }
-
-  if (loan.principalAmount <= 0n) {
-    throw new Error("Principal amount must be positive.");
-  }
-
-  if (!Number.isInteger(loan.aprBps) ||
-      loan.aprBps < 0 || loan.aprBps > 10000) {
-    throw new Error("APR must be between 0 and 100%.");
-  }
-
-  if (!Number.isInteger(loan.termMonths) ||
-      loan.termMonths <= 0) {
-    throw new Error("Loan term must be positive.");
-  }
-
-  const loanRef = db.collection("loans").doc(loan.loanId);
-
-  // 2. Create the initial Firestore record
-  await loanRef.create({
-    loanId: loan.loanId,
-    borrowerPublicId: loan.borrowerPublicId,
-    loanType: loan.loanType,
-    principalAmount: loan.principalAmount.toString(),
-    aprBps: loan.aprBps,
-    termMonths: loan.termMonths,
-    status: "Pending",
-    blockchain: {
-      status: "not_submitted",
-      network: "localhost",
-      transactionHash: null,
-      blockNumber: null
-    },
-    createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp()
-  });
-
-  let transactionHash: string | null = null;
-
-  try {
-    // 3. Prepare blockchain identifiers
-    const loanIdHash = ethers.id(loan.loanId);
-    const borrowerIdHash = ethers.id(loan.borrowerPublicId);
-    const loanTypeValue =
-      loan.loanType === "Mortgage" ? 0 : 1;
-
-    const registry = loanRegistry as any;
-
-    // 4. Submit the loan to the blockchain
-    const transaction = await registry.createLoanNote(
-      loanIdHash,
-      borrowerIdHash,
-      loanTypeValue,
-      loan.principalAmount,
-      loan.aprBps,
-      loan.termMonths
-    );
-
-    transactionHash = transaction.hash;
-
-    // 5. Record the submitted transaction
-    await loanRef.update({
-      "blockchain.status": "submitted",
-      "blockchain.transactionHash": transactionHash,
-      updatedAt: FieldValue.serverTimestamp()
-    });
-
-    // 6. Wait for blockchain confirmation
-    const receipt = await transaction.wait();
-
-    if (!receipt || receipt.status !== 1) {
-      throw new Error("Blockchain transaction was not confirmed.");
-    }
-
-    // 7. Update Firestore after confirmation
-    await loanRef.update({
-      status: "Pending",
-      "blockchain.status": "confirmed",
-      "blockchain.blockNumber": receipt.blockNumber,
-      updatedAt: FieldValue.serverTimestamp()
-    });
-
-    return {
-      success: true,
-      loanId: loan.loanId,
-      transactionHash,
-      blockNumber: receipt.blockNumber
-    };
-
-  } catch (error) {
-    // 8. Record the failure without hiding any transaction hash
-    await loanRef.update({
-      "blockchain.status": transactionHash
-        ? "confirmation_failed"
-        : "failed",
-      "blockchain.transactionHash": transactionHash,
-      "blockchain.error": error instanceof Error
-        ? error.message
-        : "Unknown blockchain error",
-      updatedAt: FieldValue.serverTimestamp()
-    });
-
-    throw error;
-  }
-}
-
 
 type LoanStatus =
   | "Approved"
@@ -135,15 +17,271 @@ type LoanStatus =
   | "Defaulted"
   | "Cancelled";
 
+interface IntegratedLoanInput {
+  loanId: string;
+  borrowerPublicId: string;
+  loanType: LoanType;
+  principalAmount: bigint;
+  aprBps: number;
+  termMonths: number;
+  actorUid: string;
+}
+
+interface AuditEventInput {
+  eventType: string;
+  loanId: string;
+  actorUid: string;
+  metadata?: Record<string, unknown>;
+}
+
+// --------------------------------------------------
+// Audit helper
+// Append-only lifecycle audit events.
+// --------------------------------------------------
+
+async function recordAuditEvent(event: AuditEventInput) {
+  const loanRef = db.collection("loans").doc(event.loanId);
+
+  await loanRef.collection("auditEvents").add({
+    eventType: event.eventType,
+    loanId: event.loanId,
+    actorUid: event.actorUid,
+    timestamp: FieldValue.serverTimestamp(),
+    metadata: event.metadata ?? {}
+  });
+}
+
+// --------------------------------------------------
+// Create integrated loan
+// Firestore + blockchain + audit trail
+// --------------------------------------------------
+
+export async function createIntegratedLoan(
+  loan: IntegratedLoanInput
+) {
+  // 1. Validate loan information.
+
+  if (!loan.loanId || !loan.borrowerPublicId) {
+    throw new Error("Loan ID and borrower ID are required.");
+  }
+
+  if (!loan.actorUid) {
+    throw new Error("Authenticated user ID is required.");
+  }
+
+  if (loan.principalAmount <= 0n) {
+    throw new Error("Principal amount must be positive.");
+  }
+
+  if (
+    !Number.isInteger(loan.aprBps) ||
+    loan.aprBps < 0 ||
+    loan.aprBps > 10000
+  ) {
+    throw new Error("APR must be between 0 and 100%.");
+  }
+
+  if (
+    !Number.isInteger(loan.termMonths) ||
+    loan.termMonths <= 0 ||
+    loan.termMonths > 600
+  ) {
+    throw new Error("Loan term must be between 1 and 600 months.");
+  }
+
+  const loanRef = db.collection("loans").doc(loan.loanId);
+
+  // 2. Create the loan and its first audit event atomically.
+
+  const auditEventRef = loanRef.collection("auditEvents").doc();
+
+  await db.runTransaction(async (transaction) => {
+    transaction.create(loanRef, {
+      loanId: loan.loanId,
+      borrowerPublicId: loan.borrowerPublicId,
+      loanType: loan.loanType,
+      principalAmount: loan.principalAmount.toString(),
+      aprBps: loan.aprBps,
+      termMonths: loan.termMonths,
+      status: "Pending",
+
+      blockchain: {
+        status: "not_submitted",
+        network: "localhost",
+        transactionHash: null,
+        blockNumber: null
+      },
+
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
+    });
+
+    transaction.create(auditEventRef, {
+      eventType: "LOAN_CREATED",
+      loanId: loan.loanId,
+      actorUid: loan.actorUid,
+      timestamp: FieldValue.serverTimestamp(),
+      metadata: {
+        loanType: loan.loanType,
+        principalAmount: loan.principalAmount.toString(),
+        aprBps: loan.aprBps,
+        termMonths: loan.termMonths,
+        initialStatus: "Pending"
+      }
+    });
+  });
+
+  // 3. Prepare blockchain identifiers.
+
+  const loanIdHash = ethers.id(loan.loanId);
+  const borrowerIdHash = ethers.id(loan.borrowerPublicId);
+
+  const loanTypeValue =
+    loan.loanType === "Mortgage" ? 0 : 1;
+
+  const registry = loanRegistry as any;
+
+  let transaction: any;
+
+  // 4. Submit the loan to the blockchain.
+
+  try {
+    transaction = await registry.createLoanNote(
+      loanIdHash,
+      borrowerIdHash,
+      loanTypeValue,
+      loan.principalAmount,
+      loan.aprBps,
+      loan.termMonths
+    );
+  } catch (error) {
+    const errorMessage = error instanceof Error
+      ? error.message
+      : "Unknown blockchain submission error";
+
+    await loanRef.update({
+      "blockchain.status": "failed",
+      "blockchain.error": errorMessage,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+
+    await recordAuditEvent({
+      eventType: "BLOCKCHAIN_FAILED",
+      loanId: loan.loanId,
+      actorUid: loan.actorUid,
+      metadata: {
+        stage: "submission",
+        error: errorMessage
+      }
+    });
+
+    throw error;
+  }
+
+  const transactionHash = transaction.hash;
+
+  // 5. Record blockchain submission.
+
+  await loanRef.update({
+    "blockchain.status": "submitted",
+    "blockchain.transactionHash": transactionHash,
+    updatedAt: FieldValue.serverTimestamp()
+  });
+
+  await recordAuditEvent({
+    eventType: "BLOCKCHAIN_SUBMITTED",
+    loanId: loan.loanId,
+    actorUid: loan.actorUid,
+    metadata: {
+      transactionHash,
+      network: "localhost"
+    }
+  });
+
+  // 6. Wait for blockchain confirmation.
+
+  let receipt: any;
+
+  try {
+    receipt = await transaction.wait();
+
+    if (!receipt || receipt.status !== 1) {
+      throw new Error("Blockchain transaction was not confirmed.");
+    }
+  } catch (error) {
+    const errorMessage = error instanceof Error
+      ? error.message
+      : "Unknown blockchain confirmation error";
+
+    await loanRef.update({
+      "blockchain.status": "confirmation_failed",
+      "blockchain.transactionHash": transactionHash,
+      "blockchain.error": errorMessage,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+
+    await recordAuditEvent({
+      eventType: "BLOCKCHAIN_FAILED",
+      loanId: loan.loanId,
+      actorUid: loan.actorUid,
+      metadata: {
+        stage: "confirmation",
+        transactionHash,
+        error: errorMessage
+      }
+    });
+
+    throw error;
+  }
+
+  // 7. Record successful blockchain confirmation.
+
+  await loanRef.update({
+    status: "Pending",
+    "blockchain.status": "confirmed",
+    "blockchain.blockNumber": receipt.blockNumber,
+    updatedAt: FieldValue.serverTimestamp()
+  });
+
+  await recordAuditEvent({
+    eventType: "BLOCKCHAIN_CONFIRMED",
+    loanId: loan.loanId,
+    actorUid: loan.actorUid,
+    metadata: {
+      transactionHash,
+      blockNumber: receipt.blockNumber,
+      network: "localhost"
+    }
+  });
+
+  return {
+    success: true,
+    loanId: loan.loanId,
+    transactionHash,
+    blockNumber: receipt.blockNumber
+  };
+}
+
+// --------------------------------------------------
+// Update integrated loan status
+// Blockchain + Firestore + audit trail
+// --------------------------------------------------
+
 export async function updateIntegratedLoanStatus(
   loanId: string,
-  newStatus: LoanStatus
+  newStatus: LoanStatus,
+  actorUid: string
 ) {
   if (!loanId) {
     throw new Error("Loan ID is required.");
   }
 
+  if (!actorUid) {
+    throw new Error("Authenticated user ID is required.");
+  }
+
   const loanRef = db.collection("loans").doc(loanId);
+
   const loanSnapshot = await loanRef.get();
 
   if (!loanSnapshot.exists) {
@@ -154,6 +292,12 @@ export async function updateIntegratedLoanStatus(
 
   if (loanData.blockchain?.status !== "confirmed") {
     throw new Error("Loan is not confirmed on the blockchain.");
+  }
+
+  const previousStatus = loanData.status as string;
+
+  if (previousStatus === newStatus) {
+    throw new Error("Loan status unchanged.");
   }
 
   const statusValues: Record<LoanStatus, number> = {
@@ -167,11 +311,14 @@ export async function updateIntegratedLoanStatus(
   const loanIdHash = ethers.id(loanId);
   const registry = loanRegistry as any;
 
-  // Submit the status update to the blockchain
+  // 1. Submit status update to blockchain.
+
   const transaction = await registry.updateLoanStatus(
     loanIdHash,
     statusValues[newStatus]
   );
+
+  // 2. Wait for blockchain confirmation.
 
   const receipt = await transaction.wait();
 
@@ -179,19 +326,35 @@ export async function updateIntegratedLoanStatus(
     throw new Error("Blockchain status update failed.");
   }
 
-  // Update Firestore only after blockchain confirmation
+  // 3. Update Firestore after blockchain confirmation.
+
   await loanRef.update({
     status: newStatus,
-    "blockchain.lastStatusTransactionHash": receipt.hash,
+    "blockchain.lastStatusTransactionHash": transaction.hash,
     "blockchain.lastStatusBlockNumber": receipt.blockNumber,
     updatedAt: FieldValue.serverTimestamp()
+  });
+
+  // 4. Append status-change audit event.
+
+  await recordAuditEvent({
+    eventType: "LOAN_STATUS_UPDATED",
+    loanId,
+    actorUid,
+    metadata: {
+      previousStatus,
+      newStatus,
+      transactionHash: transaction.hash,
+      blockNumber: receipt.blockNumber
+    }
   });
 
   return {
     success: true,
     loanId,
+    previousStatus,
     newStatus,
-    transactionHash: receipt.hash,
+    transactionHash: transaction.hash,
     blockNumber: receipt.blockNumber
   };
 }
