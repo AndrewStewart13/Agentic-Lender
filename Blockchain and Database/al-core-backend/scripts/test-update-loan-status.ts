@@ -6,15 +6,15 @@ import {
 async function main() {
   console.log("Activating approved loan...");
 
-  const activation = await updateIntegratedLoanStatus(
+  const result = await updateIntegratedLoanStatus(
     "LOAN-TEST-001",
     "Active",
     "DsCoyK7IJeZLAe5BgXfNNLmkQr63"
   );
 
   console.log("Loan activated successfully!");
-  console.log("Transaction hash:", activation.transactionHash);
-  console.log("Stored status:", activation.newStatus);
+  console.log("Transaction hash:", result.transactionHash);
+  console.log("Stored status:", result.newStatus);
 }
 
 main().catch((error) => {
