@@ -9,6 +9,7 @@ const PORT = Number(process.env.PORT) || 3000;
 app.use(express.json());
 
 // Loan API routes.
+console.log("Registering loan routes at /api/loans");
 app.use("/api/loans", loanRoutes);
 
 // Basic API health-check endpoint.
