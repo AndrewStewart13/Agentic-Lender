@@ -3,11 +3,12 @@ import { updateIntegratedLoanStatus } from "../src/services/integratedLoanServic
 import { db } from "../src/firebase/firebaseAdmin.js";
 
 async function main() {
-  console.log("Approving LOAN-TEST-005...");
+  console.log("Updating LOAN-TEST-005 to Repaid...");
 
   const result = await updateIntegratedLoanStatus(
     "LOAN-TEST-005",
-    "Repaid"
+    "Repaid",
+    "DsCoyK7IJeZLAe5BgXfNNLmkQr63"
   );
 
   console.log("Loan status updated successfully!");
@@ -26,6 +27,18 @@ async function main() {
     "Blockchain status:",
     loan.data()?.blockchain?.status
   );
+
+  // Verify the audit events
+  const auditEvents = await db.collection("loans")
+    .doc("LOAN-TEST-005")
+    .collection("auditEvents")
+    .orderBy("timestamp", "asc")
+    .get();
+
+  console.log("Audit event count:", auditEvents.size);
+  auditEvents.forEach((event) => {
+    console.log("Audit event:", event.data());
+  });
 }
 
 main().catch((error) => {

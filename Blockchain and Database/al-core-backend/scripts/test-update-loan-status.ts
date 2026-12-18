@@ -1,4 +1,3 @@
-
 import {
   updateIntegratedLoanStatus
 } from "../src/services/integratedLoanService.js";
