@@ -1,5 +1,5 @@
-
 import express from "express";
+import loanRoutes from "./routes/loanRoutes.js";
 
 const app = express();
 
@@ -7,6 +7,9 @@ const PORT = Number(process.env.PORT) || 3000;
 
 // Middleware to allow Express to read JSON request bodies.
 app.use(express.json());
+
+// Loan API routes.
+app.use("/api/loans", loanRoutes);
 
 // Basic API health-check endpoint.
 app.get("/api/health", (req, res) => {
