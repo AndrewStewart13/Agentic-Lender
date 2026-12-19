@@ -29,91 +29,80 @@ import {
 
 const router = Router();
 
-// --------------------------------------------------
-// Authentication and authorisation
-// --------------------------------------------------
-
-// All loan endpoints require a valid Firebase ID token.
+// All loan endpoints require authentication.
 router.use(authenticate);
-
-// Temporary access policy: underwriters only.
-// Borrower and broker access will be added when trusted
-// ownership fields are implemented in the Firestore model.
-router.use(requireRole("underwriter"));
-
 
 // --------------------------------------------------
 // GET /api/loans
-// Retrieve all loans.
+// Underwriters see all loans.
+// Brokers see only their assigned loans.
 // --------------------------------------------------
 
 router.get(
     "/",
+    requireRole("underwriter", "broker"),
     validateQuery(ListLoansQuerySchema),
     listLoans
 );
 
-
 // --------------------------------------------------
 // GET /api/loans/:loanId/audit-events
-// Retrieve loan lifecycle audit events.
-// This must be registered before /:loanId.
+// Underwriters see all audit events.
+// Brokers see events for assigned loans only.
 // --------------------------------------------------
 
 router.get(
     "/:loanId/audit-events",
+    requireRole("underwriter", "broker"),
     getLoanAuditEvents
 );
 
-
 // --------------------------------------------------
 // GET /api/loans/:loanId
-// Retrieve an individual loan.
+// Underwriters see all loans.
+// Brokers see assigned loans only.
 // --------------------------------------------------
 
 router.get(
     "/:loanId",
+    requireRole("underwriter", "broker"),
     getLoan
 );
 
-
 // --------------------------------------------------
 // POST /api/loans
-// Create a new loan.
+// Underwriters only.
 // --------------------------------------------------
 
 router.post(
     "/",
+    requireRole("underwriter"),
     validateBody(CreateLoanSchema),
     createLoan
 );
 
-
 // --------------------------------------------------
 // PATCH /api/loans/:loanId/status
-// Update an existing loan's status.
+// Underwriters only.
 // --------------------------------------------------
 
 router.patch(
     "/:loanId/status",
+    requireRole("underwriter"),
     validateBody(UpdateLoanStatusSchema),
     updateLoanStatus
 );
 
 // --------------------------------------------------
 // PATCH /api/loans/:loanId/assign-broker
-// Assign or reassign a broker to a loan.
+// Underwriters only.
 // --------------------------------------------------
 
 router.patch(
     "/:loanId/assign-broker",
+    requireRole("underwriter"),
     validateBody(AssignBrokerSchema),
     assignBroker
 );
-
-
-// --------------------------------------------------
-// Export router
-// --------------------------------------------------
 
 export default router;
