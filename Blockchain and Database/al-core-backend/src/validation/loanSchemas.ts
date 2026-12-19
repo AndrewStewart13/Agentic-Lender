@@ -58,6 +58,19 @@ export const UpdateLoanStatusSchema = z.object({
   status: LoanStatusSchema,
 }).strict();
 
+// Schema for PATCH /api/loans/:loanId/assign-broker
+export const AssignBrokerSchema = z.object({
+  brokerUid: z
+    .string()
+    .trim()
+    .min(1, "Broker UID is required.")
+    .max(128),
+}).strict();
+
+export type AssignBrokerInput = z.infer<
+  typeof AssignBrokerSchema
+>;
+
 // Schema for listing loans.
 export const ListLoansQuerySchema = z.object({
   status: LoanStatusSchema.optional(),
@@ -69,11 +82,11 @@ export const ListLoansQuerySchema = z.object({
     .pipe(z.number().int().min(1).max(100))
     .optional(),
 
-  borrowerPublicId: z
+  borrowerUid: z
     .string()
     .trim()
     .min(1)
-    .max(100)
+    .max(128)
     .optional(),
 }).strict();
 
