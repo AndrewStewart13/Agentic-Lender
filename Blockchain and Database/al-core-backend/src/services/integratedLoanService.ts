@@ -19,7 +19,8 @@ type LoanStatus =
 
 interface IntegratedLoanInput {
   loanId: string;
-  borrowerPublicId: string;
+  borrowerUid: string;
+  assignedBrokerUid: string | null;
   loanType: LoanType;
   principalAmount: bigint;
   aprBps: number;
@@ -61,8 +62,8 @@ export async function createIntegratedLoan(
 ) {
   // 1. Validate loan information.
 
-  if (!loan.loanId || !loan.borrowerPublicId) {
-    throw new Error("Loan ID and borrower ID are required.");
+  if (!loan.loanId || !loan.borrowerUid) {
+    throw new Error("Loan ID and borrower UID are required.");
   }
 
   if (!loan.actorUid) {
@@ -98,7 +99,9 @@ export async function createIntegratedLoan(
   await db.runTransaction(async (transaction) => {
     transaction.create(loanRef, {
       loanId: loan.loanId,
-      borrowerPublicId: loan.borrowerPublicId,
+      borrowerUid: loan.borrowerUid,
+      assignedBrokerUid: loan.assignedBrokerUid,
+      createdByUid: loan.actorUid,
       loanType: loan.loanType,
       principalAmount: loan.principalAmount.toString(),
       aprBps: loan.aprBps,
@@ -138,7 +141,7 @@ export async function createIntegratedLoan(
   // 3. Prepare blockchain identifiers.
 
   const loanIdHash = ethers.id(loan.loanId);
-  const borrowerIdHash = ethers.id(loan.borrowerPublicId);
+  const borrowerIdHash = ethers.id(loan.borrowerUid);
 
   const loanTypeValue =
     loan.loanType === "Mortgage" ? 0 : 1;
