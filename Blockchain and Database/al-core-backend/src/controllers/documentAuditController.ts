@@ -153,6 +153,7 @@ export async function registerLoanDocument(
 }
 
 
+
 export async function verifyLoanDocument(
   req: Request,
   res: Response
@@ -183,6 +184,24 @@ export async function verifyLoanDocument(
       });
     }
 
+    // Version is optional. If omitted, the latest version is verified.
+    const rawVersion = req.body?.version;
+    let requestedVersion: number | undefined;
+
+    if (rawVersion !== undefined && rawVersion !== "") {
+      requestedVersion = Number(rawVersion);
+
+      if (
+        !Number.isSafeInteger(requestedVersion) ||
+        requestedVersion < 1
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Version must be a positive whole number.",
+        });
+      }
+    }
+
     // Check that the authenticated user can access this loan.
     const loan = await getAccessibleLoan(req, loanId);
 
@@ -208,7 +227,8 @@ export async function verifyLoanDocument(
     const result = await verifyDocument(
       loanId,
       documentType,
-      req.file.buffer
+      req.file.buffer,
+      requestedVersion
     );
 
     return res.status(200).json({
@@ -225,6 +245,7 @@ export async function verifyLoanDocument(
     });
   }
 }
+
 
 export async function getLoanDocumentAuditTrail(
   req: Request,
