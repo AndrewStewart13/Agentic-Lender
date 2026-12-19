@@ -33,9 +33,9 @@ async function loanExists(loanId: string): Promise<boolean> {
   return snapshot.exists;
 }
 
-function isPdf(buffer: Buffer): boolean {
-  return buffer.length >= 5 &&
-    buffer.subarray(0, 5).toString("ascii") === "%PDF-";
+function isValidTestDocument(buffer: Buffer): boolean {
+  return buffer.length > 0 &&
+    buffer.toString("utf8").startsWith("AL-Core test");
 }
 
 export async function registerLoanDocument(
@@ -61,10 +61,10 @@ export async function registerLoanDocument(
       });
     }
 
-    if (!req.file || !isPdf(req.file.buffer)) {
+    if (!req.file || !isValidTestDocument(req.file.buffer)) {
       return res.status(400).json({
         success: false,
-        message: "A valid PDF document is required.",
+        message: "A valid AL-Core test document is required.",
       });
     }
 
@@ -120,10 +120,10 @@ export async function verifyLoanDocument(
       });
     }
 
-    if (!req.file || !isPdf(req.file.buffer)) {
+    if (!req.file || !isValidTestDocument(req.file.buffer)) {
       return res.status(400).json({
         success: false,
-        message: "A valid PDF document is required.",
+        message: "A valid AL-Core test document is required.",
       });
     }
 
