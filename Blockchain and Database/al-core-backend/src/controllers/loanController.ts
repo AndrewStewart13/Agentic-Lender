@@ -192,6 +192,7 @@ export async function createLoan(
 // GET /api/loans
 // Retrieve loans from Firestore.
 // Brokers only see loans assigned to them.
+// Borrowers only see their own loans.
 // --------------------------------------------------
 
 export async function listLoans(
@@ -208,10 +209,20 @@ export async function listLoans(
         let query: FirebaseFirestore.Query =
             db.collection("loans");
 
+        
         // Restrict brokers to their assigned loans.
         if (req.user?.role === "broker") {
             query = query.where(
                 "assignedBrokerUid",
+                "==",
+                req.user.uid
+            );
+        }
+
+        // Restrict borrowers to loans belonging to their Firebase UID.
+        if (req.user?.role === "borrower") {
+            query = query.where(
+                "borrowerUid",
                 "==",
                 req.user.uid
             );
@@ -281,10 +292,22 @@ export async function getLoan(
 
         const loanData = snapshot.data();
 
+        
         // Prevent brokers from accessing loans assigned to others.
         if (
             req.user?.role === "broker" &&
             loanData?.assignedBrokerUid !== req.user.uid
+        ) {
+            return res.status(404).json({
+                success: false,
+                message: "Loan not found."
+            });
+        }
+
+        // Prevent borrowers from accessing another borrower's loan.
+        if (
+            req.user?.role === "borrower" &&
+            loanData?.borrowerUid !== req.user.uid
         ) {
             return res.status(404).json({
                 success: false,
@@ -454,6 +477,19 @@ export async function getLoanAuditEvents(
                 message: "Loan not found."
             });
         }
+
+
+        // Prevent borrowers from viewing another borrower's audit events.
+        if (
+            req.user?.role === "borrower" &&
+            loanData?.borrowerUid !== req.user.uid
+        ) {
+            return res.status(404).json({
+                success: false,
+                message: "Loan not found."
+            });
+        }
+
 
         const auditSnapshot = await loanRef
             .collection("auditEvents")
