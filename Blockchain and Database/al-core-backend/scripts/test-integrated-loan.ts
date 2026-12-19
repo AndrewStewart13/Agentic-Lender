@@ -6,7 +6,8 @@ async function main() {
 
   const result = await createIntegratedLoan({
     loanId: "LOAN-TEST-TEST",
-    borrowerPublicId: "BORROWER-TEST-TEST",
+    borrowerUid: "BORROWER-TEST-TEST",
+    assignedBrokerUid: null,
     loanType: "Mortgage",
     principalAmount: 25000000n,
     aprBps: 450,
