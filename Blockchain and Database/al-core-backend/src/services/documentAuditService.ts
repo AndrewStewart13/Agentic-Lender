@@ -1,4 +1,3 @@
-
 import { createHash } from "node:crypto";
 import { loanRegistry } from "../blockchain/loanRegistry.js";
 import { db } from "../firebase/firebaseAdmin.js";
@@ -7,17 +6,14 @@ import { ethers } from "ethers";
 
 /**
  * Calculates a SHA-256 hash of a document.
- * Accepts a Buffer containing the document's original bytes.
  */
 export function calculateDocumentHash(document: Buffer): string {
-  //Rejects empty documents.
-    if (!document || document.length === 0) {
+  if (!document || document.length === 0) {
     throw new Error("Document cannot be empty.");
   }
-  //Returns a 0x-prefixed 32-byte hash suitable for your Solidity contract
+
   return "0x" + createHash("sha256").update(document).digest("hex");
 }
-
 
 export type AuditDocumentType =
   | "CreditMemo"
@@ -31,7 +27,8 @@ const documentTypeMap: Record<AuditDocumentType, number> = {
 };
 
 /**
- * Registers a document's SHA-256 hash on the blockchain.
+ * Registers a new document version on the blockchain
+ * and stores its metadata in Firestore.
  */
 export async function registerDocumentHash(
   loanId: string,
@@ -46,6 +43,7 @@ export async function registerDocumentHash(
   const blockchainLoanId = ethers.id(loanId);
   const typeNumber = documentTypeMap[documentType];
 
+  // Register the new version on the blockchain.
   const transaction = await loanRegistry.registerDocumentHash(
     blockchainLoanId,
     typeNumber,
@@ -58,92 +56,161 @@ export async function registerDocumentHash(
     throw new Error("Document hash registration failed.");
   }
 
-    // Save audit metadata in Firestore
-    const auditRef = db
-        .collection("loans")
-        .doc(loanId)
-        .collection("auditTrail")
-        .doc(documentType);
+  // Read the latest version number assigned by the contract.
+  const latestVersionRaw = await loanRegistry.getLatestDocumentVersion(
+    blockchainLoanId,
+    typeNumber
+  );
 
-    
-        await auditRef.set(
-    {
+  const version = Number(latestVersionRaw);
+
+  if (!Number.isSafeInteger(version) || version < 1) {
+    throw new Error("The contract returned an invalid document version.");
+  }
+
+  const auditRef = db
+    .collection("loans")
+    .doc(loanId)
+    .collection("auditTrail")
+    .doc(documentType);
+
+  // Store each version separately so previous versions are preserved.
+  const versionRef = auditRef
+    .collection("versions")
+    .doc(String(version));
+
+  await db.runTransaction(async (firestoreTransaction) => {
+    const existingVersion = await firestoreTransaction.get(versionRef);
+
+    if (existingVersion.exists) {
+      throw new Error(
+        `Document version ${version} already exists in Firestore.`
+      );
+    }
+
+    firestoreTransaction.set(versionRef, {
+      version,
+      documentType,
+      documentHash,
+      transactionHash: receipt.hash,
+      blockNumber: receipt.blockNumber,
+      network: "localhost",
+      registrationStatus: "confirmed",
+      registeredAt: FieldValue.serverTimestamp(),
+    });
+
+    firestoreTransaction.set(
+      auditRef,
+      {
         documentType,
-        documentHash,
-        transactionHash: receipt.hash,
-        blockNumber: receipt.blockNumber,
+        latestVersion: version,
+        latestDocumentHash: documentHash,
+        latestTransactionHash: receipt.hash,
+        latestBlockNumber: receipt.blockNumber,
         network: "localhost",
         registrationStatus: "confirmed",
-        registeredAt: FieldValue.serverTimestamp(),
-    },
-    { merge: true }
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
     );
+  });
 
   return {
     loanId,
     documentType,
+    version,
     documentHash,
     transactionHash: receipt.hash,
     blockNumber: receipt.blockNumber,
   };
 }
 
-
 /**
- * Verifies that a document matches the hash registered on the blockchain.
+ * Verifies a document against a selected blockchain version.
+ * If no version is supplied, the latest version is checked.
  */
 export async function verifyDocument(
   loanId: string,
   documentType: AuditDocumentType,
-  document: Buffer
+  document: Buffer,
+  requestedVersion?: number
 ) {
   if (!loanId.trim()) {
     throw new Error("Loan ID cannot be empty.");
+  }
+
+  if (
+    requestedVersion !== undefined &&
+    (!Number.isSafeInteger(requestedVersion) || requestedVersion < 1)
+  ) {
+    throw new Error("Document version must be a positive integer.");
   }
 
   const submittedHash = calculateDocumentHash(document);
   const blockchainLoanId = ethers.id(loanId);
   const typeNumber = documentTypeMap[documentType];
 
-  const registeredHash = await loanRegistry.getDocumentHash(
+  const latestVersionRaw = await loanRegistry.getLatestDocumentVersion(
     blockchainLoanId,
     typeNumber
+  );
+
+  const latestVersion = Number(latestVersionRaw);
+
+  if (!Number.isSafeInteger(latestVersion) || latestVersion < 1) {
+    throw new Error("No registered document versions were found.");
+  }
+
+  const version = requestedVersion ?? latestVersion;
+
+  if (version > latestVersion) {
+    throw new Error(
+      `Version ${version} does not exist. Latest version is ${latestVersion}.`
+    );
+  }
+
+  const registeredHash = await loanRegistry.getDocumentHashVersion(
+    blockchainLoanId,
+    typeNumber,
+    version
   );
 
   const isValid =
     submittedHash.toLowerCase() === registeredHash.toLowerCase();
 
-    const auditRef = db
-        .collection("loans")
-        .doc(loanId)
-        .collection("auditTrail")
-        .doc(documentType);
+  const auditRef = db
+    .collection("loans")
+    .doc(loanId)
+    .collection("auditTrail")
+    .doc(documentType);
 
-        await auditRef.set(
-        {
-            documentType,
-            registeredHash,
-        },
-        { merge: true }
+  const versionRef = auditRef
+    .collection("versions")
+    .doc(String(version));
+
+  const versionSnapshot = await versionRef.get();
+
+  if (!versionSnapshot.exists) {
+    throw new Error(
+      `Version ${version} exists on the blockchain but its Firestore record is missing.`
     );
-  
-    const verificationRef = await db
-  .collection("loans")
-  .doc(loanId)
-  .collection("auditTrail")
-  .doc(documentType)
-  .collection("verificationHistory")
-  .add({
-    documentType,
-    submittedHash,
-    registeredHash,
-    result: isValid ? "VALID" : "INVALID",
-    verifiedAt: FieldValue.serverTimestamp(),
-  });
+  }
+
+  const verificationRef = await versionRef
+    .collection("verificationHistory")
+    .add({
+      version,
+      documentType,
+      submittedHash,
+      registeredHash,
+      result: isValid ? "VALID" : "INVALID",
+      verifiedAt: FieldValue.serverTimestamp(),
+    });
 
   return {
     loanId,
     documentType,
+    version,
     submittedHash,
     registeredHash,
     isValid,
@@ -153,7 +220,8 @@ export async function verifyDocument(
 }
 
 /**
- * Retrieves the document audit history for a loan.
+ * Retrieves all document versions and their verification histories.
+ * Also includes legacy verification records created before versioning.
  */
 export async function getLoanAuditHistory(loanId: string) {
   if (!loanId.trim()) {
@@ -166,27 +234,45 @@ export async function getLoanAuditHistory(loanId: string) {
     .collection("auditTrail")
     .get();
 
-    console.log(
-        "Audit documents found:",
-        auditSnapshot.docs.map((doc) => doc.id)
-    );
-
   const auditHistory = [];
 
   for (const auditDoc of auditSnapshot.docs) {
     const auditData = auditDoc.data();
 
-    const verificationSnapshot = await auditDoc.ref
+    // Read version-specific records.
+    const versionsSnapshot = await auditDoc.ref
+      .collection("versions")
+      .orderBy("version", "asc")
+      .get();
+
+    const versions = [];
+
+    for (const versionDoc of versionsSnapshot.docs) {
+      const versionData = versionDoc.data();
+
+      const verificationSnapshot = await versionDoc.ref
+        .collection("verificationHistory")
+        .orderBy("verifiedAt", "desc")
+        .get();
+
+      const verifications = verificationSnapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }));
+
+      versions.push({
+        ...versionData,
+        verifications,
+      });
+    }
+
+    // Read old verification records for backward compatibility.
+    const legacyVerificationSnapshot = await auditDoc.ref
       .collection("verificationHistory")
       .orderBy("verifiedAt", "desc")
       .get();
-    
-    console.log(
-        `Verifications for ${auditDoc.id}:`,
-        verificationSnapshot.size
-    );
 
-    const verifications = verificationSnapshot.docs.map((doc) => ({
+    const legacyVerifications = legacyVerificationSnapshot.docs.map((doc) => ({
       id: doc.id,
       ...doc.data(),
     }));
@@ -194,11 +280,10 @@ export async function getLoanAuditHistory(loanId: string) {
     auditHistory.push({
       documentType: auditDoc.id,
       ...auditData,
-      verifications,
+      versions,
+      legacyVerifications,
     });
   }
 
   return auditHistory;
 }
-
-
