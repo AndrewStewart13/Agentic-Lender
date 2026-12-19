@@ -1,25 +1,17 @@
+
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
-
 
 contract LoanRegistry {
     address public owner;
 
-    // types of loans
-    // mortgage
-    // Home Equity Line of Credit (HELOC)
+    // Types of loans
     enum LoanType {
         Mortgage,
         HELOC
     }
 
-    // list of possible states the loan could be in
-    // Pending	    Submitted but not yet approved
-    // Approved	    Approval has been given
-    // Active	    The loan is active
-    // Repaid	    The loan has been repaid
-    // Defaulted	The loan is in default
-    // Cancelled	The loan has been cancelled
+    // Loan lifecycle statuses
     enum LoanStatus {
         Pending,
         Approved,
@@ -29,22 +21,14 @@ contract LoanRegistry {
         Cancelled
     }
 
-    
-    // 
+    // Supported document types
     enum DocumentType {
         CreditMemo,
         PropertyValuation,
         UnderwriterApproval
     }
 
-    // loanId                       A unique identifier for the loan note
-    // borrowerPublicId             A identifier for the borrower
-    // loanType                     Mortgage or HELOC.
-    // principalAmount              original loan amount
-    // aprBps                       The annual percentage rate in basis points. 650 means 6.50%.
-    // termMonths                   The length of the loan in months, 240 months for 20 years.
-    // status                       The loan's current status.
-    // createdAt and updatedAt      When the note was created and last updated.
+    // Loan information
     struct LoanNote {
         bytes32 loanId;
         bytes32 borrowerPublicId;
@@ -57,15 +41,27 @@ contract LoanRegistry {
         uint256 updatedAt;
     }
 
-    mapping(bytes32 => LoanNote) private loanNotes;     // link the loan ID to the full loan record
-    mapping(bytes32 => bool) public loanExists;         // has loan ID has already been used.
+    // Loan storage
+    mapping(bytes32 => LoanNote) private loanNotes;
+    mapping(bytes32 => bool) public loanExists;
 
-    // Stores document hashes for each loan and document type
-    mapping(bytes32 => mapping(DocumentType => bytes32)) private documentHashes;
+    // Versioned document storage:
+    // loanId => documentType => version => documentHash
+    mapping(
+        bytes32 => mapping(
+            DocumentType => mapping(uint256 => bytes32)
+        )
+    ) private documentVersions;
 
-    // Tracks whether a document hash has been registered
-    mapping(bytes32 => mapping(DocumentType => bool)) public documentExists;
+    // Latest version number for each loan/document type
+    mapping(bytes32 => mapping(DocumentType => uint256))
+        public documentVersionCount;
 
+    // Whether at least one version has been registered
+    mapping(bytes32 => mapping(DocumentType => bool))
+        public documentExists;
+
+    // Events
     event LoanNoteCreated(
         bytes32 indexed loanId,
         bytes32 indexed borrowerPublicId,
@@ -81,12 +77,6 @@ contract LoanRegistry {
         LoanStatus newStatus
     );
 
-    // Once a document hash is registered, this event records:
-    //    - Which loan it belongs to.
-    //    - Which document type it represents.
-    //    - The SHA-256 hash.
-    //    - Who registered it.
-    //    - When it was registered.
     event DocumentHashRegistered(
         bytes32 indexed loanId,
         DocumentType indexed documentType,
@@ -95,6 +85,17 @@ contract LoanRegistry {
         uint256 registeredAt
     );
 
+    // New event identifying the document version
+    event DocumentVersionRegistered(
+        bytes32 indexed loanId,
+        DocumentType indexed documentType,
+        uint256 indexed version,
+        bytes32 documentHash,
+        address registeredBy,
+        uint256 registeredAt
+    );
+
+    // Access control
     modifier onlyOwner() {
         require(msg.sender == owner, "Not authorised");
         _;
@@ -104,6 +105,7 @@ contract LoanRegistry {
         owner = msg.sender;
     }
 
+    // Create a loan
     function createLoanNote(
         bytes32 loanId,
         bytes32 borrowerPublicId,
@@ -113,7 +115,10 @@ contract LoanRegistry {
         uint256 termMonths
     ) external onlyOwner {
         require(loanId != bytes32(0), "Invalid loan ID");
-        require(borrowerPublicId != bytes32(0), "Invalid borrower ID");
+        require(
+            borrowerPublicId != bytes32(0),
+            "Invalid borrower ID"
+        );
         require(!loanExists[loanId], "Loan already exists");
         require(principalAmount > 0, "Principal must be positive");
         require(aprBps <= 10000, "APR exceeds 100%");
@@ -143,15 +148,11 @@ contract LoanRegistry {
         );
     }
 
-        //      Current status	        Allowed next status
-        //      Pending	                Approved, Cancelled
-        //      Approved	            Active, Cancelled
-        //      Active	                Repaid, Defaulted
-        //      Repaid	                None
-        //      Defaulted	            None
-        //      Cancelled	            None
-
-    function updateLoanStatus(bytes32 loanId, LoanStatus newStatus) external onlyOwner {
+    // Update loan status with enforced transitions
+    function updateLoanStatus(
+        bytes32 loanId,
+        LoanStatus newStatus
+    ) external onlyOwner {
         require(loanExists[loanId], "Loan does not exist");
 
         LoanNote storage note = loanNotes[loanId];
@@ -180,29 +181,33 @@ contract LoanRegistry {
         note.status = newStatus;
         note.updatedAt = block.timestamp;
 
-        emit LoanStatusUpdated(loanId, oldStatus, newStatus);
+        emit LoanStatusUpdated(
+            loanId,
+            oldStatus,
+            newStatus
+        );
     }
 
-
-    // What this fucntion does:
-    //  Checks that the loan exists.
-    //  Rejects an empty document hash.
-    //  Prevents the same document type being registered twice for one loan.
-    //  Stores the hash permanently in the contract.
-    //  Emits an event containing the registration details.
+    // Register a new document version.
+    // The previous versions are never overwritten.
     function registerDocumentHash(
         bytes32 loanId,
         DocumentType documentType,
         bytes32 documentHash
-    ) external onlyOwner {
+    ) external onlyOwner returns (uint256) {
         require(loanExists[loanId], "Loan does not exist");
-        require(documentHash != bytes32(0), "Invalid document hash");
         require(
-            !documentExists[loanId][documentType],
-            "Document already registered"
+            documentHash != bytes32(0),
+            "Invalid document hash"
         );
 
-        documentHashes[loanId][documentType] = documentHash;
+        uint256 newVersion =
+            documentVersionCount[loanId][documentType] + 1;
+
+        documentVersions[loanId][documentType][newVersion] =
+            documentHash;
+
+        documentVersionCount[loanId][documentType] = newVersion;
         documentExists[loanId][documentType] = true;
 
         emit DocumentHashRegistered(
@@ -212,13 +217,20 @@ contract LoanRegistry {
             msg.sender,
             block.timestamp
         );
+
+        emit DocumentVersionRegistered(
+            loanId,
+            documentType,
+            newVersion,
+            documentHash,
+            msg.sender,
+            block.timestamp
+        );
+
+        return newVersion;
     }
 
-
-    // What this function does:
-    //  Checks that the loan exists.
-    //  Checks that the document has been registered.
-    //  Returns the stored document hash
+    // Retrieve the latest document hash
     function getDocumentHash(
         bytes32 loanId,
         DocumentType documentType
@@ -229,14 +241,44 @@ contract LoanRegistry {
             "Document not registered"
         );
 
-        return documentHashes[loanId][documentType];
+        uint256 latestVersion =
+            documentVersionCount[loanId][documentType];
+
+        return documentVersions[loanId][documentType][latestVersion];
     }
 
+    // Retrieve a specific historical document version
+    function getDocumentHashVersion(
+        bytes32 loanId,
+        DocumentType documentType,
+        uint256 version
+    ) external view returns (bytes32) {
+        require(loanExists[loanId], "Loan does not exist");
+        require(
+            version > 0 &&
+            version <= documentVersionCount[loanId][documentType],
+            "Invalid document version"
+        );
 
+        return documentVersions[loanId][documentType][version];
+    }
+
+    // Retrieve the latest version number
+    function getLatestDocumentVersion(
+        bytes32 loanId,
+        DocumentType documentType
+    ) external view returns (uint256) {
+        require(loanExists[loanId], "Loan does not exist");
+
+        return documentVersionCount[loanId][documentType];
+    }
+
+    // Retrieve loan information
     function getLoanNote(
         bytes32 loanId
     ) external view returns (LoanNote memory) {
         require(loanExists[loanId], "Loan does not exist");
+
         return loanNotes[loanId];
     }
 }
