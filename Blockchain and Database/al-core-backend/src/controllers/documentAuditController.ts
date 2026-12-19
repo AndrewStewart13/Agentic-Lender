@@ -1,6 +1,7 @@
 
 import type { Request, Response } from "express";
 import { db } from "../firebase/firebaseAdmin.js";
+
 import {
   registerDocumentHash,
   verifyDocument,
@@ -16,6 +17,7 @@ const allowedDocumentTypes: AuditDocumentType[] = [
 
 function getLoanId(req: Request): string | null {
   const loanId = req.params.loanId;
+
   return typeof loanId === "string" && loanId.trim()
     ? loanId.trim()
     : null;
@@ -28,14 +30,69 @@ function getDocumentType(value: unknown): AuditDocumentType | null {
     : null;
 }
 
-async function loanExists(loanId: string): Promise<boolean> {
+/**
+ * Returns the loan only if the authenticated user is allowed to access it.
+ *
+ * Underwriters can access all loans.
+ * Brokers can access loans assigned to their UID.
+ * Borrowers can access loans belonging to their UID.
+ *
+ * Returning null for both missing and inaccessible loans avoids
+ * disclosing whether another user's loan exists.
+ */
+async function getAccessibleLoan(
+  req: Request,
+  loanId: string
+) {
+  const user = req.user;
+
+  if (!user) {
+    return null;
+  }
+
   const snapshot = await db.collection("loans").doc(loanId).get();
-  return snapshot.exists;
+
+  if (!snapshot.exists) {
+    return null;
+  }
+
+  if (user.role === "underwriter") {
+    return snapshot;
+  }
+
+  const loan = snapshot.data();
+
+  if (!loan) {
+    return null;
+  }
+
+  if (
+    user.role === "borrower" &&
+    loan.borrowerUid === user.uid
+  ) {
+    return snapshot;
+  }
+
+  if (
+    user.role === "broker" &&
+    loan.assignedBrokerUid === user.uid
+  ) {
+    return snapshot;
+  }
+
+  return null;
 }
 
 function isValidTestDocument(buffer: Buffer): boolean {
   return buffer.length > 0 &&
     buffer.toString("utf8").startsWith("AL-Core test");
+}
+
+function sendLoanNotFound(res: Response) {
+  return res.status(404).json({
+    success: false,
+    message: "Loan not found.",
+  });
 }
 
 export async function registerLoanDocument(
@@ -68,11 +125,10 @@ export async function registerLoanDocument(
       });
     }
 
-    if (!(await loanExists(loanId))) {
-      return res.status(404).json({
-        success: false,
-        message: "Loan not found.",
-      });
+    const loan = await getAccessibleLoan(req, loanId);
+
+    if (!loan) {
+      return sendLoanNotFound(res);
     }
 
     const result = await registerDocumentHash(
@@ -92,7 +148,6 @@ export async function registerLoanDocument(
     return res.status(500).json({
       success: false,
       message: "Document registration failed.",
-      error: error instanceof Error ? error.message : "Unknown error",
     });
   }
 }
@@ -127,11 +182,10 @@ export async function verifyLoanDocument(
       });
     }
 
-    if (!(await loanExists(loanId))) {
-      return res.status(404).json({
-        success: false,
-        message: "Loan not found.",
-      });
+    const loan = await getAccessibleLoan(req, loanId);
+
+    if (!loan) {
+      return sendLoanNotFound(res);
     }
 
     const result = await verifyDocument(
@@ -151,7 +205,6 @@ export async function verifyLoanDocument(
     return res.status(500).json({
       success: false,
       message: "Document verification failed.",
-      error: error instanceof Error ? error.message : "Unknown error",
     });
   }
 }
@@ -170,11 +223,10 @@ export async function getLoanDocumentAuditTrail(
       });
     }
 
-    if (!(await loanExists(loanId))) {
-      return res.status(404).json({
-        success: false,
-        message: "Loan not found.",
-      });
+    const loan = await getAccessibleLoan(req, loanId);
+
+    if (!loan) {
+      return sendLoanNotFound(res);
     }
 
     const auditTrail = await getLoanAuditHistory(loanId);
