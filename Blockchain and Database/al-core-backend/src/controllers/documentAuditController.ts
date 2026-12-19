@@ -152,6 +152,7 @@ export async function registerLoanDocument(
   }
 }
 
+
 export async function verifyLoanDocument(
   req: Request,
   res: Response
@@ -182,10 +183,26 @@ export async function verifyLoanDocument(
       });
     }
 
+    // Check that the authenticated user can access this loan.
     const loan = await getAccessibleLoan(req, loanId);
 
     if (!loan) {
       return sendLoanNotFound(res);
+    }
+
+    // A document must already be registered before it can be verified.
+    const registeredDocument = await db
+      .collection("loans")
+      .doc(loanId)
+      .collection("auditTrail")
+      .doc(documentType)
+      .get();
+
+    if (!registeredDocument.exists) {
+      return res.status(404).json({
+        success: false,
+        message: "No registered document of this type was found for this loan.",
+      });
     }
 
     const result = await verifyDocument(
