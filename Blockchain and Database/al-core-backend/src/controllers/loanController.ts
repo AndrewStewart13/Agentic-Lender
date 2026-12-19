@@ -5,6 +5,7 @@ import {
     createIntegratedLoan,
     updateIntegratedLoanStatus
 } from "../services/integratedLoanService.js";
+import { getAuth } from "firebase-admin/auth";
 
 // --------------------------------------------------
 // Types
@@ -25,9 +26,10 @@ type UpdatableLoanStatus =
     | "Defaulted"
     | "Cancelled";
 
+
 interface CreateLoanBody {
     loanId: string;
-    borrowerPublicId: string;
+    borrowerUid: string;
     loanType: "Mortgage" | "HELOC";
     principalAmount: string;
     aprBps: number;
@@ -76,16 +78,16 @@ export async function createLoan(
 
         const {
             loanId,
-            borrowerPublicId,
+            borrowerUid,
             loanType,
             principalAmount,
             aprBps,
             termMonths
-        } = body;
+        } = body;;
 
         if (
             !loanId?.trim() ||
-            !borrowerPublicId?.trim() ||
+            !borrowerUid?.trim() ||
             !loanType ||
             principalAmount === undefined ||
             aprBps === undefined ||
@@ -137,9 +139,21 @@ export async function createLoan(
             });
         }
 
+
+        const borrower = await getAuth().getUser(borrowerUid);
+
+        if (borrower.customClaims?.role !== "borrower") {
+            return res.status(400).json({
+                success: false,
+                message: "The specified Firebase user is not a borrower."
+            });
+        }
+
+
         const result = await createIntegratedLoan({
             loanId,
-            borrowerPublicId,
+            borrowerUid,
+            assignedBrokerUid: null,
             loanType,
             principalAmount: BigInt(principalAmount),
             aprBps,
