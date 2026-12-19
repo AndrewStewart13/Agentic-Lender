@@ -6,6 +6,7 @@ import {
     updateIntegratedLoanStatus
 } from "../services/integratedLoanService.js";
 import { getAuth } from "firebase-admin/auth";
+import { FieldValue } from "firebase-admin/firestore";
 
 // --------------------------------------------------
 // Types
@@ -445,3 +446,137 @@ export async function getLoanAuditEvents(
         });
     }
 }
+
+
+// --------------------------------------------------
+// PATCH /api/loans/:loanId/assign-broker
+// Assign or reassign a broker to a loan.
+// --------------------------------------------------
+
+export async function assignBroker(
+    req: Request,
+    res: Response
+) {
+    try {
+        const actorUid = getActorUid(req);
+
+        if (!actorUid) {
+            return res.status(401).json({
+                success: false,
+                message: "Authenticated user information is missing."
+            });
+        }
+
+        const loanId = req.params.loanId;
+
+        if (typeof loanId !== "string" || !loanId.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid loan ID is required."
+            });
+        }
+
+        const body = res.locals.validatedBody ?? req.body;
+        const brokerUid = body.brokerUid;
+
+        if (
+            typeof brokerUid !== "string" ||
+            !brokerUid.trim()
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid broker UID is required."
+            });
+        }
+
+        // Confirm that the Firebase user exists and has the broker role.
+        let broker;
+
+        try {
+            broker = await getAuth().getUser(brokerUid);
+        } catch (error) {
+            const errorCode = (error as { code?: string }).code;
+
+            if (errorCode === "auth/user-not-found") {
+                return res.status(400).json({
+                    success: false,
+                    message: "The specified broker does not exist."
+                });
+            }
+
+            throw error;
+        }
+
+        if (broker.customClaims?.role !== "broker") {
+            return res.status(400).json({
+                success: false,
+                message: "The specified Firebase user is not a broker."
+            });
+        }
+
+        const loanRef = db.collection("loans").doc(loanId);
+        const auditRef = loanRef.collection("auditEvents").doc();
+
+        let previousBrokerUid: string | null = null;
+
+        // Update the loan and record its audit event atomically.
+        await db.runTransaction(async (transaction) => {
+            const loanSnapshot = await transaction.get(loanRef);
+
+            if (!loanSnapshot.exists) {
+                throw new Error("LOAN_NOT_FOUND");
+            }
+
+            const loanData = loanSnapshot.data();
+
+            previousBrokerUid =
+                typeof loanData?.assignedBrokerUid === "string"
+                    ? loanData.assignedBrokerUid
+                    : null;
+
+            transaction.update(loanRef, {
+                assignedBrokerUid: brokerUid,
+                updatedAt: FieldValue.serverTimestamp()
+            });
+
+            transaction.create(auditRef, {
+                eventType: "BROKER_ASSIGNED",
+                actorUid,
+                timestamp: FieldValue.serverTimestamp(),
+                metadata: {
+                    previousBrokerUid,
+                    assignedBrokerUid: brokerUid
+                }
+            });
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Broker assigned successfully.",
+            data: {
+                loanId,
+                previousBrokerUid,
+                assignedBrokerUid: brokerUid
+            }
+        });
+
+    } catch (error) {
+        console.error("Assign broker API error:", error);
+
+        if (
+            error instanceof Error &&
+            error.message === "LOAN_NOT_FOUND"
+        ) {
+            return res.status(404).json({
+                success: false,
+                message: "Loan not found."
+            });
+        }
+
+        return res.status(500).json({
+            success: false,
+            message: "Could not assign broker."
+        });
+    }
+}
+
