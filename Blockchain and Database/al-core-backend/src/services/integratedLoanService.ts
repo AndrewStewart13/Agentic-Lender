@@ -131,6 +131,10 @@ export async function createIntegratedLoan(
     });
   });
 
+  console.log(
+  `[AUDIT] LOAN_CREATED event written for ${loan.loanId}`
+);
+
   // 3. Prepare blockchain identifiers.
 
   const loanIdHash = ethers.id(loan.loanId);
@@ -165,15 +169,25 @@ export async function createIntegratedLoan(
       updatedAt: FieldValue.serverTimestamp()
     });
 
-    await recordAuditEvent({
-      eventType: "BLOCKCHAIN_FAILED",
-      loanId: loan.loanId,
-      actorUid: loan.actorUid,
-      metadata: {
-        stage: "submission",
-        error: errorMessage
-      }
-    });
+    async function recordAuditEvent(event: AuditEventInput) {
+      const loanRef = db.collection("loans").doc(event.loanId);
+
+      console.log(
+        `[AUDIT] Writing ${event.eventType} for ${event.loanId}`
+      );
+
+      const result = await loanRef.collection("auditEvents").add({
+        eventType: event.eventType,
+        loanId: event.loanId,
+        actorUid: event.actorUid,
+        timestamp: FieldValue.serverTimestamp(),
+        metadata: event.metadata ?? {}
+      });
+
+      console.log(
+        `[AUDIT] Successfully wrote ${event.eventType}: ${result.id}`
+      );
+    };
 
     throw error;
   }
