@@ -27,7 +27,6 @@ type UpdatableLoanStatus =
     | "Defaulted"
     | "Cancelled";
 
-
 interface CreateLoanBody {
     loanId: string;
     borrowerUid: string;
@@ -84,7 +83,7 @@ export async function createLoan(
             principalAmount,
             aprBps,
             termMonths
-        } = body;;
+        } = body;
 
         if (
             !loanId?.trim() ||
@@ -140,7 +139,6 @@ export async function createLoan(
             });
         }
 
-
         const borrower = await getAuth().getUser(borrowerUid);
 
         if (borrower.customClaims?.role !== "borrower") {
@@ -149,7 +147,6 @@ export async function createLoan(
                 message: "The specified Firebase user is not a borrower."
             });
         }
-
 
         const result = await createIntegratedLoan({
             loanId,
@@ -194,6 +191,7 @@ export async function createLoan(
 // --------------------------------------------------
 // GET /api/loans
 // Retrieve loans from Firestore.
+// Brokers only see loans assigned to them.
 // --------------------------------------------------
 
 export async function listLoans(
@@ -209,6 +207,15 @@ export async function listLoans(
 
         let query: FirebaseFirestore.Query =
             db.collection("loans");
+
+        // Restrict brokers to their assigned loans.
+        if (req.user?.role === "broker") {
+            query = query.where(
+                "assignedBrokerUid",
+                "==",
+                req.user.uid
+            );
+        }
 
         if (status) {
             query = query.where("status", "==", status);
@@ -243,6 +250,7 @@ export async function listLoans(
 // --------------------------------------------------
 // GET /api/loans/:loanId
 // Retrieve one loan from Firestore.
+// Brokers can only access their assigned loans.
 // --------------------------------------------------
 
 export async function getLoan(
@@ -271,10 +279,23 @@ export async function getLoan(
             });
         }
 
+        const loanData = snapshot.data();
+
+        // Prevent brokers from accessing loans assigned to others.
+        if (
+            req.user?.role === "broker" &&
+            loanData?.assignedBrokerUid !== req.user.uid
+        ) {
+            return res.status(404).json({
+                success: false,
+                message: "Loan not found."
+            });
+        }
+
         return res.status(200).json({
             success: true,
             loan: {
-                ...snapshot.data(),
+                ...loanData,
                 loanId: snapshot.id
             }
         });
@@ -394,6 +415,7 @@ export async function updateLoanStatus(
 // --------------------------------------------------
 // GET /api/loans/:loanId/audit-events
 // Retrieve loan lifecycle audit events.
+// Brokers can only access events for their assigned loans.
 // --------------------------------------------------
 
 export async function getLoanAuditEvents(
@@ -414,6 +436,19 @@ export async function getLoanAuditEvents(
         const loanSnapshot = await loanRef.get();
 
         if (!loanSnapshot.exists) {
+            return res.status(404).json({
+                success: false,
+                message: "Loan not found."
+            });
+        }
+
+        const loanData = loanSnapshot.data();
+
+        // Prevent brokers from viewing another broker's audit events.
+        if (
+            req.user?.role === "broker" &&
+            loanData?.assignedBrokerUid !== req.user.uid
+        ) {
             return res.status(404).json({
                 success: false,
                 message: "Loan not found."
@@ -446,7 +481,6 @@ export async function getLoanAuditEvents(
         });
     }
 }
-
 
 // --------------------------------------------------
 // PATCH /api/loans/:loanId/assign-broker
@@ -579,4 +613,3 @@ export async function assignBroker(
         });
     }
 }
-
