@@ -25,11 +25,11 @@ export const CreateLoanSchema = z.object({
     .min(1, "Loan ID is required.")
     .max(100),
 
-  borrowerPublicId: z
-    .string()
-    .trim()
-    .min(1, "Borrower public ID is required.")
-    .max(100),
+  borrowerUid: z
+      .string()
+      .trim()
+      .min(1, "Borrower UID is required.")
+      .max(128),
 
   loanType: LoanTypeSchema,
 
