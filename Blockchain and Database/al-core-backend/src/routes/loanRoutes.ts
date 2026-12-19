@@ -32,15 +32,17 @@ const router = Router();
 // All loan endpoints require authentication.
 router.use(authenticate);
 
+
 // --------------------------------------------------
 // GET /api/loans
 // Underwriters see all loans.
 // Brokers see only their assigned loans.
+// Borrowers see only their own loans.
 // --------------------------------------------------
 
 router.get(
     "/",
-    requireRole("underwriter", "broker"),
+    requireRole("underwriter", "broker", "borrower"),
     validateQuery(ListLoansQuerySchema),
     listLoans
 );
@@ -49,25 +51,28 @@ router.get(
 // GET /api/loans/:loanId/audit-events
 // Underwriters see all audit events.
 // Brokers see events for assigned loans only.
+// Borrowers see events for their own loans only.
 // --------------------------------------------------
 
 router.get(
     "/:loanId/audit-events",
-    requireRole("underwriter", "broker"),
+    requireRole("underwriter", "broker", "borrower"),
     getLoanAuditEvents
 );
 
 // --------------------------------------------------
 // GET /api/loans/:loanId
-// Underwriters see all loans.
-// Brokers see assigned loans only.
+// Underwriters can view all loans.
+// Brokers can view assigned loans only.
+// Borrowers can view their own loans only.
 // --------------------------------------------------
 
 router.get(
     "/:loanId",
-    requireRole("underwriter", "broker"),
+    requireRole("underwriter", "broker", "borrower"),
     getLoan
 );
+
 
 // --------------------------------------------------
 // POST /api/loans
