@@ -6,7 +6,8 @@ import {
     listLoans,
     getLoan,
     updateLoanStatus,
-    getLoanAuditEvents
+    getLoanAuditEvents,
+    assignBroker
 } from "../controllers/loanController.js";
 
 import {
@@ -17,7 +18,8 @@ import {
 import {
     CreateLoanSchema,
     ListLoansQuerySchema,
-    UpdateLoanStatusSchema
+    UpdateLoanStatusSchema,
+    AssignBrokerSchema
 } from "../validation/loanSchemas.js";
 
 import {
@@ -96,6 +98,17 @@ router.patch(
     "/:loanId/status",
     validateBody(UpdateLoanStatusSchema),
     updateLoanStatus
+);
+
+// --------------------------------------------------
+// PATCH /api/loans/:loanId/assign-broker
+// Assign or reassign a broker to a loan.
+// --------------------------------------------------
+
+router.patch(
+    "/:loanId/assign-broker",
+    validateBody(AssignBrokerSchema),
+    assignBroker
 );
 
 
