@@ -19,6 +19,74 @@ const documentTypeMap: Record<AuditDocumentType, number> = {
   UnderwriterApproval: 2,
 };
 
+
+/**
+ * Extracts the exact document version from the confirmed
+ * DocumentVersionRegistered event in the transaction receipt.
+ */
+function getRegisteredDocumentVersion(
+  receipt: ethers.TransactionReceipt,
+  expectedLoanId: string,
+  expectedDocumentType: number,
+  expectedDocumentHash: string
+): number {
+  const contractAddress = loanRegistry.target.toString().toLowerCase();
+  const matchingEvents: number[] = [];
+
+  for (const log of receipt.logs) {
+    if (log.address.toLowerCase() !== contractAddress) {
+      continue;
+    }
+
+    try {
+      const parsed = loanRegistry.interface.parseLog({
+        topics: [...log.topics],
+        data: log.data,
+      });
+
+      if (!parsed || parsed.name !== "DocumentVersionRegistered") {
+        continue;
+      }
+
+      const loanId = String(parsed.args.loanId).toLowerCase();
+      const documentType = Number(parsed.args.documentType);
+      const version = Number(parsed.args.version);
+      const documentHash = String(parsed.args.documentHash).toLowerCase();
+
+      if (
+        loanId !== expectedLoanId.toLowerCase() ||
+        documentType !== expectedDocumentType ||
+        documentHash !== expectedDocumentHash.toLowerCase()
+      ) {
+        continue;
+      }
+
+      if (!Number.isSafeInteger(version) || version < 1) {
+        throw new Error("Contract emitted an invalid document version.");
+      }
+
+      matchingEvents.push(version);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.includes("invalid document version")
+      ) {
+        throw error;
+      }
+
+      // Ignore logs that do not match this contract event.
+    }
+  }
+
+  if (matchingEvents.length !== 1) {
+    throw new Error(
+      `Expected exactly one matching DocumentVersionRegistered event, found ${matchingEvents.length}.`
+    );
+  }
+
+  return matchingEvents[0];
+}
+
 /**
  * Runtime validation of document types.
  */
@@ -63,9 +131,13 @@ export function calculateDocumentHash(document: Buffer): string {
   );
 }
 
+
 /**
  * Registers a new document version on the blockchain
  * and stores its metadata in Firestore.
+ *
+ * The version number comes directly from the confirmed
+ * DocumentVersionRegistered blockchain event.
  */
 export async function registerDocumentHash(
   loanId: string,
@@ -79,7 +151,7 @@ export async function registerDocumentHash(
   const blockchainLoanId = ethers.id(loanId);
   const typeNumber = documentTypeMap[documentType];
 
-  // Submit document hash to blockchain.
+  // Submit blockchain transaction.
   const transaction = await loanRegistry.registerDocumentHash(
     blockchainLoanId,
     typeNumber,
@@ -92,20 +164,13 @@ export async function registerDocumentHash(
     throw new Error("Document hash registration failed.");
   }
 
-  // Read latest version assigned by the smart contract.
-  const latestVersionRaw =
-    await loanRegistry.getLatestDocumentVersion(
-      blockchainLoanId,
-      typeNumber
-    );
-
-  const version = Number(latestVersionRaw);
-
-  if (!Number.isSafeInteger(version) || version < 1) {
-    throw new Error(
-      "The contract returned an invalid document version."
-    );
-  }
+  // Extract the exact version from this transaction's event.
+  const version = getRegisteredDocumentVersion(
+    receipt,
+    blockchainLoanId,
+    typeNumber,
+    documentHash
+  );
 
   const auditRef = db
     .collection("loans")
@@ -117,42 +182,63 @@ export async function registerDocumentHash(
     .collection("versions")
     .doc(String(version));
 
-  // Preserve each version independently.
-  await db.runTransaction(async (firestoreTransaction) => {
-    const existingVersion =
-      await firestoreTransaction.get(versionRef);
+  const network = process.env.BLOCKCHAIN_NETWORK ?? "localhost";
 
-    if (existingVersion.exists) {
-      throw new Error(
-        `Document version ${version} already exists in Firestore.`
-      );
+  // Save version metadata and update the latest-version pointer.
+  await db.runTransaction(async (firestoreTransaction) => {
+    const versionSnapshot = await firestoreTransaction.get(versionRef);
+    const auditSnapshot = await firestoreTransaction.get(auditRef);
+
+    // Make retries safe: an existing matching record is accepted.
+    if (versionSnapshot.exists) {
+      const existing = versionSnapshot.data();
+
+      const sameRegistration =
+        existing?.documentHash?.toLowerCase() ===
+          documentHash.toLowerCase() &&
+        existing?.transactionHash?.toLowerCase() ===
+          receipt.hash.toLowerCase();
+
+      if (!sameRegistration) {
+        throw new Error(
+          `Version ${version} already exists with different registration data.`
+        );
+      }
+    } else {
+      firestoreTransaction.set(versionRef, {
+        version,
+        documentType,
+        documentHash,
+        transactionHash: receipt.hash,
+        blockNumber: receipt.blockNumber,
+        network,
+        registrationStatus: "confirmed",
+        registeredAt: FieldValue.serverTimestamp(),
+      });
     }
 
-    firestoreTransaction.set(versionRef, {
-      version,
-      documentType,
-      documentHash,
-      transactionHash: receipt.hash,
-      blockNumber: receipt.blockNumber,
-      network: process.env.BLOCKCHAIN_NETWORK ?? "localhost",
-      registrationStatus: "confirmed",
-      registeredAt: FieldValue.serverTimestamp(),
-    });
-
-    firestoreTransaction.set(
-      auditRef,
-      {
-        documentType,
-        latestVersion: version,
-        latestDocumentHash: documentHash,
-        latestTransactionHash: receipt.hash,
-        latestBlockNumber: receipt.blockNumber,
-        network: process.env.BLOCKCHAIN_NETWORK ?? "localhost",
-        registrationStatus: "confirmed",
-        updatedAt: FieldValue.serverTimestamp(),
-      },
-      { merge: true }
+    const currentLatestVersion = Number(
+      auditSnapshot.data()?.latestVersion ?? 0
     );
+
+    // Prevent an older concurrent request from overwriting
+    // the metadata of a newer version.
+    if (version >= currentLatestVersion) {
+      firestoreTransaction.set(
+        auditRef,
+        {
+          documentType,
+          latestVersion: version,
+          latestDocumentHash: documentHash,
+          latestTransactionHash: receipt.hash,
+          latestBlockNumber: receipt.blockNumber,
+          network,
+          registrationStatus: "confirmed",
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
   });
 
   return {
@@ -164,6 +250,7 @@ export async function registerDocumentHash(
     blockNumber: receipt.blockNumber,
   };
 }
+
 
 /**
  * Verifies a document against a selected blockchain version.
