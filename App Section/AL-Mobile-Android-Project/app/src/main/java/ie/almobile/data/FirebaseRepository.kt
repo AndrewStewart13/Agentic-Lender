@@ -269,50 +269,41 @@ class FirebaseRepository(
     // BORROWER REGISTRATION
     // ---------------------------------------------------------
 
-    suspend fun registerBorrowerProfile(
+    suspend fun register(
+        email: String,
+        password: String,
         firstName: String,
         lastName: String,
         dateOfBirth: String
     ) {
-        require(firstName.isNotBlank()) {
-            "Please enter your first name."
+        require(email.isNotBlank()) {
+            "Please enter your email address."
         }
 
-        require(lastName.isNotBlank()) {
-            "Please enter your last name."
+        require(password.length >= 10) {
+            "Use a password of at least 10 characters."
         }
 
-        require(
-            Regex("""\d{4}-\d{2}-\d{2}""")
-                .matches(dateOfBirth)
-        ) {
-            "Enter your date of birth in YYYY-MM-DD format."
-        }
+        // Create Firebase Authentication account.
+        auth.createUserWithEmailAndPassword(
+            email.trim(),
+            password
+        ).await()
 
-        val requestBody = JSONObject().apply {
-            put("firstName", firstName.trim())
-            put("lastName", lastName.trim())
-            put("dateOfBirth", dateOfBirth.trim())
-        }
-
-        val token = getFirebaseIdToken()
-
-        val response = postJson(
-            BORROWER_REGISTRATION_URL,
-            requestBody,
-            token
-        )
-
-        if (!response.optBoolean("success", false)) {
-            error(
-                response.optString(
-                    "message",
-                    "Borrower registration failed. Please try again."
-                )
+        try {
+            // Automatically create the borrower's Firestore profile.
+            registerBorrowerProfile(
+                firstName = firstName,
+                lastName = lastName,
+                dateOfBirth = dateOfBirth
+            )
+        } catch (e: Exception) {
+            // Do not silently leave an incomplete registration.
+            throw IllegalStateException(
+                "Your account was created, but borrower registration failed: ${e.message}",
+                e
             )
         }
-
-        getFirebaseIdToken(forceRefresh = true)
     }
 
     // ---------------------------------------------------------
@@ -444,6 +435,58 @@ class FirebaseRepository(
 
         return applicationId
     }
+
+
+// ---------------------------------------------------------
+// BORROWER REGISTRATION
+// ---------------------------------------------------------
+
+    suspend fun registerBorrowerProfile(
+        firstName: String,
+        lastName: String,
+        dateOfBirth: String
+    ) {
+        require(firstName.isNotBlank()) {
+            "Please enter your first name."
+        }
+
+        require(lastName.isNotBlank()) {
+            "Please enter your last name."
+        }
+
+        require(
+            Regex("""\d{4}-\d{2}-\d{2}""").matches(dateOfBirth)
+        ) {
+            "Enter your date of birth in YYYY-MM-DD format."
+        }
+
+        val requestBody = JSONObject().apply {
+            put("firstName", firstName.trim())
+            put("lastName", lastName.trim())
+            put("dateOfBirth", dateOfBirth.trim())
+        }
+
+        val token = getFirebaseIdToken()
+
+        val response = postJson(
+            BORROWER_REGISTRATION_URL,
+            requestBody,
+            token
+        )
+
+        if (!response.optBoolean("success", false)) {
+            error(
+                response.optString(
+                    "message",
+                    "Borrower registration failed. Please try again."
+                )
+            )
+        }
+
+        // Refresh the token to obtain the updated borrower role.
+        getFirebaseIdToken(forceRefresh = true)
+    }
+
 
     // ---------------------------------------------------------
     // SUBMIT EXISTING DRAFT TO AL-CORE

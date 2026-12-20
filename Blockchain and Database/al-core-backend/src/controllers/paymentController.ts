@@ -42,9 +42,20 @@ export async function createPaymentIntent(
     const type = paymentType as PaymentType;
     const amount = PAYMENT_PRICES[type];
 
+    console.log("[PAYMENT] Request received", {
+        uid,
+        applicationId,
+        paymentType
+    });
+
     // Confirm the borrower profile exists.
     const borrowerRef = db.collection("borrowers").doc(uid);
     const borrowerSnapshot = await borrowerRef.get();
+
+    console.log("[PAYMENT] Borrower lookup:", {
+        uid,
+        exists: borrowerSnapshot.exists
+    });
 
     if (!borrowerSnapshot.exists) {
       return res.status(403).json({
