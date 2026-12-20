@@ -1,11 +1,13 @@
 package ie.almobile.data
 
+
 data class AffordabilityInput(
     val annualGrossIncome: Double,
     val annualDebtPayments: Double,
     val deposit: Double,
     val requestedTermYears: Int,
-    val estimatedPropertyPrice: Double
+    val estimatedPropertyPrice: Double,
+    val aprPercent: Double = 4.0
 )
 
 data class AffordabilityResult(
@@ -13,8 +15,10 @@ data class AffordabilityResult(
     val ltvPercent: Double,
     val dtiPercent: Double,
     val estimatedMonthlyIncome: Double,
+    val estimatedMonthlyRepayment: Double,
     val notes: List<String>
 )
+
 
 data class PropertyInput(
     val county: String,

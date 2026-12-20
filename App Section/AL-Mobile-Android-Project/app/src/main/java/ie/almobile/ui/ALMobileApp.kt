@@ -47,6 +47,9 @@ fun ALMobileApp() {
     var deposit by remember { mutableStateOf("40000") }
     var price by remember { mutableStateOf("350000") }
     var term by remember { mutableStateOf("30") }
+    var aprPercent by remember { mutableStateOf(4.0) }
+    var aprDropdownExpanded by remember { mutableStateOf(false) }
+    val aprOptions = AffordabilityCalculator.aprOptions
     var county by remember { mutableStateOf("Cork") }
     var area by remember { mutableStateOf("100") }
     var bedrooms by remember { mutableStateOf("3") }
@@ -437,26 +440,100 @@ fun ALMobileApp() {
                     }
                 }
 
+
                 Screen.AFFORDABILITY -> {
                     Text(
                         "Affordability calculator",
                         style = MaterialTheme.typography.headlineSmall
                     )
 
+                    Text(
+                        "Enter your financial details and choose an estimated APR " +
+                                "to see how it affects your mortgage repayments."
+                    )
+
                     Field("Household annual gross income (€)", income) {
                         income = it
                     }
+
                     Field("Annual debt repayments (€)", debts) {
                         debts = it
                     }
+
                     Field("Deposit (€)", deposit) {
                         deposit = it
                     }
+
                     Field("Property price (€)", price) {
                         price = it
                     }
+
                     Field("Mortgage term (years)", term) {
                         term = it
+                    }
+
+                    // APR dropdown
+                    ExposedDropdownMenuBox(
+                        expanded = aprDropdownExpanded,
+                        onExpandedChange = {
+                            aprDropdownExpanded = !aprDropdownExpanded
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = "%.1f%%".format(Locale.UK, aprPercent),
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Estimated APR") },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(
+                                    expanded = aprDropdownExpanded
+                                )
+                            },
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth()
+                        )
+
+                        ExposedDropdownMenu(
+                            expanded = aprDropdownExpanded,
+                            onDismissRequest = {
+                                aprDropdownExpanded = false
+                            }
+                        ) {
+                            aprOptions.forEach { apr ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text("%.1f%%".format(Locale.UK, apr))
+                                    },
+                                    onClick = {
+                                        aprPercent = apr
+                                        aprDropdownExpanded = false
+
+                                        // Recalculate immediately if results already exist.
+                                        if (result != null) {
+                                            runCatching {
+                                                AffordabilityCalculator.calculate(
+                                                    AffordabilityInput(
+                                                        annualGrossIncome = income.toDouble(),
+                                                        annualDebtPayments = debts.toDouble(),
+                                                        deposit = deposit.toDouble(),
+                                                        requestedTermYears = term.toInt(),
+                                                        estimatedPropertyPrice = price.toDouble(),
+                                                        aprPercent = aprPercent
+                                                    )
+                                                )
+                                            }.onSuccess {
+                                                result = it
+                                                notice = ""
+                                            }.onFailure {
+                                                notice = it.message ?: "Check your inputs."
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
 
                     Button(
@@ -464,11 +541,12 @@ fun ALMobileApp() {
                             runCatching {
                                 AffordabilityCalculator.calculate(
                                     AffordabilityInput(
-                                        income.toDouble(),
-                                        debts.toDouble(),
-                                        deposit.toDouble(),
-                                        term.toInt(),
-                                        price.toDouble()
+                                        annualGrossIncome = income.toDouble(),
+                                        annualDebtPayments = debts.toDouble(),
+                                        deposit = deposit.toDouble(),
+                                        requestedTermYears = term.toInt(),
+                                        estimatedPropertyPrice = price.toDouble(),
+                                        aprPercent = aprPercent
                                     )
                                 )
                             }.onSuccess {
@@ -484,23 +562,49 @@ fun ALMobileApp() {
                     }
 
                     result?.let {
+                        Text(
+                            "Your affordability results",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+
                         Metric(
                             "Estimated loan",
                             currency.format(it.estimatedLoanAmount)
                         )
+
+                        Metric(
+                            "Selected APR",
+                            "%.1f%%".format(Locale.UK, aprPercent)
+                        )
+
+                        Metric(
+                            "Estimated monthly repayment",
+                            currency.format(it.estimatedMonthlyRepayment)
+                        )
+
                         Metric(
                             "Estimated LTV",
                             "%.1f%%".format(it.ltvPercent)
                         )
+
                         Metric(
                             "Debt-to-income",
                             "%.1f%%".format(it.dtiPercent)
                         )
+
                         it.notes.forEach { note ->
                             Text("• $note")
                         }
+
+                        Text(
+                            "The repayment is indicative only. It assumes a standard " +
+                                    "repayment mortgage and excludes fees and other charges. " +
+                                    "The selected APR is not a mortgage offer.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
+
 
                 Screen.PROPERTY -> {
                     Text(
