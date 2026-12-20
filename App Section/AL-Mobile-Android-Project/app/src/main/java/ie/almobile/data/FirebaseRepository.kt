@@ -19,8 +19,6 @@ class FirebaseRepository(
 ) {
 
     companion object {
-
-        // Android emulator -> local computer backend.
         private const val API_BASE_URL = "http://10.0.2.2:3000"
 
         private const val BORROWER_REGISTRATION_URL =
@@ -40,7 +38,6 @@ class FirebaseRepository(
     // ---------------------------------------------------------
 
     suspend fun register(email: String, password: String) {
-
         require(email.isNotBlank()) {
             "Please enter your email address."
         }
@@ -56,7 +53,6 @@ class FirebaseRepository(
     }
 
     suspend fun login(email: String, password: String) {
-
         require(email.isNotBlank()) {
             "Please enter your email address."
         }
@@ -72,7 +68,6 @@ class FirebaseRepository(
     }
 
     suspend fun sendPasswordReset(email: String) {
-
         require(email.isNotBlank()) {
             "Please enter your email address."
         }
@@ -123,7 +118,6 @@ class FirebaseRepository(
             .openConnection() as HttpURLConnection
 
         try {
-
             connection.requestMethod = "POST"
             connection.connectTimeout = CONNECT_TIMEOUT
             connection.readTimeout = READ_TIMEOUT
@@ -168,7 +162,7 @@ class FirebaseRepository(
                 } else {
                     JSONObject()
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 JSONObject().put(
                     "message",
                     responseText.ifBlank {
@@ -178,7 +172,6 @@ class FirebaseRepository(
             }
 
             if (responseCode !in 200..299) {
-
                 val message = response.optString(
                     "message",
                     response.optString(
@@ -193,7 +186,6 @@ class FirebaseRepository(
             response
 
         } catch (e: Exception) {
-
             if (e is IllegalStateException) {
                 throw e
             }
@@ -202,6 +194,62 @@ class FirebaseRepository(
                 e.message ?: "Unable to connect to the AL-Core server.",
                 e
             )
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    // ---------------------------------------------------------
+    // HTTP GET HELPER
+    // ---------------------------------------------------------
+
+    private suspend fun getJson(
+        endpoint: String,
+        idToken: String
+    ): JSONObject = withContext(Dispatchers.IO) {
+
+        val connection = URL(endpoint)
+            .openConnection() as HttpURLConnection
+
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = CONNECT_TIMEOUT
+            connection.readTimeout = READ_TIMEOUT
+
+            connection.setRequestProperty(
+                "Accept",
+                "application/json"
+            )
+
+            connection.setRequestProperty(
+                "Authorization",
+                "Bearer $idToken"
+            )
+
+            val responseCode = connection.responseCode
+
+            val responseText = (
+                    if (responseCode in 200..299) {
+                        connection.inputStream
+                    } else {
+                        connection.errorStream
+                    }
+                    )?.bufferedReader()?.use {
+                    it.readText()
+                }.orEmpty()
+
+            val response = JSONObject(responseText.ifBlank { "{}" })
+
+            if (responseCode !in 200..299) {
+                error(
+                    response.optString(
+                        "message",
+                        "Request failed. HTTP $responseCode"
+                    )
+                )
+            }
+
+            response
 
         } finally {
             connection.disconnect()
@@ -256,24 +304,12 @@ class FirebaseRepository(
             )
         }
 
-        // Refresh token for updated borrower claims.
         getFirebaseIdToken(forceRefresh = true)
     }
 
     // ---------------------------------------------------------
-    // LOAN APPLICATION DRAFTS - FIRESTORE
+    // SAVE LOAN APPLICATION
     // ---------------------------------------------------------
-
-    /**
-     * Saves an application draft directly into:
-     *
-     * users/{uid}/applications/{applicationId}
-     *
-     * Financial values are taken directly from the
-     * affordability calculator inputs.
-     *
-     * The authenticated Firebase UID determines ownership.
-     */
 
     suspend fun saveApplication(
         app: LoanApplication,
@@ -286,8 +322,6 @@ class FirebaseRepository(
 
         val uid = user.uid
 
-        // Validate financial information.
-
         require(app.annualGrossIncome.isFinite() &&
                 app.annualGrossIncome > 0.0) {
             "Annual gross income must be greater than zero."
@@ -298,8 +332,7 @@ class FirebaseRepository(
             "Annual debt repayments cannot be negative."
         }
 
-        require(app.deposit.isFinite() &&
-                app.deposit >= 0.0) {
+        require(app.deposit.isFinite() && app.deposit >= 0.0) {
             "Deposit cannot be negative."
         }
 
@@ -320,8 +353,7 @@ class FirebaseRepository(
             "Please enter the property county."
         }
 
-        require(aprPercent.isFinite() &&
-                aprPercent in 0.0..100.0) {
+        require(aprPercent.isFinite() && aprPercent in 0.0..100.0) {
             "APR must be between 0% and 100%."
         }
 
@@ -329,40 +361,23 @@ class FirebaseRepository(
             "Loan type is required."
         }
 
-        // Generate a unique application ID.
-
         val applicationId = UUID.randomUUID().toString()
-
-        // Build the Firestore application document.
 
         val applicationData = hashMapOf<String, Any>(
             "id" to applicationId,
             "ownerUid" to uid,
-
-            // Affordability calculator values.
             "annualGrossIncome" to app.annualGrossIncome,
             "annualDebtPayments" to app.annualDebtPayments,
             "deposit" to app.deposit,
             "propertyPrice" to app.propertyPrice,
             "requestedTermYears" to app.requestedTermYears,
-
-            // Property information.
             "propertyCounty" to app.propertyCounty.trim(),
-
-            // Application information.
             "loanType" to loanType.trim(),
             "aprPercent" to aprPercent,
-
-            // Draft status.
             "status" to "DRAFT",
-
-            // Creation timestamp.
             "createdAtEpochMs" to System.currentTimeMillis()
         )
 
-        // Store additional property details if available.
-
-        // These fields are retained in the application model.
         applicationData["propertyFloorAreaSqM"] =
             app.propertyFloorAreaSqM
 
@@ -375,8 +390,6 @@ class FirebaseRepository(
         applicationData["berRating"] =
             app.berRating
 
-        // Save under the authenticated user's account.
-
         db.collection(USERS_COLLECTION)
             .document(uid)
             .collection(APPLICATIONS_COLLECTION)
@@ -388,13 +401,8 @@ class FirebaseRepository(
     }
 
     // ---------------------------------------------------------
-    // RETRIEVE APPLICATION DRAFTS
+    // RETRIEVE APPLICATIONS
     // ---------------------------------------------------------
-
-    /**
-     * Retrieves all application drafts belonging to
-     * the currently authenticated Firebase user.
-     */
 
     suspend fun getApplications(): List<Map<String, Any>> {
 
@@ -407,13 +415,13 @@ class FirebaseRepository(
             .get()
             .await()
 
-        return snapshot.documents.mapNotNull { document ->
-            document.data
+        return snapshot.documents.mapNotNull {
+            it.data
         }
     }
 
     // ---------------------------------------------------------
-    // RETRIEVE A SINGLE APPLICATION
+    // RETRIEVE SINGLE APPLICATION
     // ---------------------------------------------------------
 
     suspend fun getApplication(
@@ -511,6 +519,41 @@ class FirebaseRepository(
 
         for ((key, value) in response) {
             if (key is String && value != null) {
+                paymentData[key] = value
+            }
+        }
+
+        return paymentData
+    }
+
+    // ---------------------------------------------------------
+    // RETRIEVE PAYMENT STATUS FROM AL-CORE BACKEND
+    // ---------------------------------------------------------
+
+    suspend fun getPaymentStatus(
+        paymentId: String
+    ): Map<String, Any> {
+
+        require(paymentId.isNotBlank()) {
+            "Payment ID is required."
+        }
+
+        val token = getFirebaseIdToken()
+
+        val response = getJson(
+            "$API_BASE_URL/api/payments/$paymentId",
+            token
+        )
+
+        val paymentData = mutableMapOf<String, Any>()
+
+        val iterator = response.keys()
+
+        while (iterator.hasNext()) {
+            val key = iterator.next()
+            val value = response.opt(key)
+
+            if (value != null && value != JSONObject.NULL) {
                 paymentData[key] = value
             }
         }

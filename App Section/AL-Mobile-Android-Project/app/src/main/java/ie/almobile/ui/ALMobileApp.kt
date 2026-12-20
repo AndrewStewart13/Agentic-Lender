@@ -1,9 +1,11 @@
 
 package ie.almobile.ui
 
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -11,7 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+
 import ie.almobile.data.AffordabilityInput
 import ie.almobile.data.AffordabilityResult
 import ie.almobile.data.FirebaseRepository
@@ -20,13 +24,23 @@ import ie.almobile.data.ReviewInput
 import ie.almobile.data.SupportRequest
 import ie.almobile.data.ValuationResult
 import ie.almobile.domain.AffordabilityCalculator
+
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import java.util.Locale
-import kotlinx.coroutines.delay
+
 import kotlinx.coroutines.launch
+
+import com.stripe.android.paymentsheet.PaymentSheet
+
+import androidx.compose.runtime.LaunchedEffect
+
+
+// =============================================================
+// SCREENS
+// =============================================================
 
 private enum class Screen {
     HOME,
@@ -42,7 +56,10 @@ private enum class Screen {
     STATUS
 }
 
-/** The 26 counties of the Republic of Ireland. */
+// =============================================================
+// CONSTANTS
+// =============================================================
+
 private val irishCounties = listOf(
     "Carlow", "Cavan", "Clare", "Cork", "Donegal", "Dublin",
     "Galway", "Kerry", "Kildare", "Kilkenny", "Laois",
@@ -70,9 +87,43 @@ private val berRatings = listOf(
     "F", "G"
 )
 
+
+
+
+private val euroLocale = Locale.forLanguageTag("en-IE")
+
+// =============================================================
+// UTILITIES
+// =============================================================
+
+private fun parseFiniteDouble(value: String): Double? {
+    return value.trim()
+        .replace(",", "")
+        .toDoubleOrNull()
+        ?.takeIf { it.isFinite() }
+}
+
+private fun formatEuro(value: Double): String {
+    return NumberFormat.getCurrencyInstance(euroLocale).format(value)
+}
+
+// =============================================================
+// MAIN APPLICATION
+// =============================================================
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ALMobileApp() {
+fun ALMobileApp(
+    paymentSheet: PaymentSheet,
+    paymentResultMessage: String
+) {
+
+    val repo = remember { FirebaseRepository() }
+    val scope = rememberCoroutineScope()
+
+    // ---------------------------------------------------------
+    // SCREEN AND NOTIFICATIONS
+    // ---------------------------------------------------------
 
     var screen by rememberSaveable {
         mutableStateOf(Screen.HOME)
@@ -80,6 +131,12 @@ fun ALMobileApp() {
 
     var notice by rememberSaveable {
         mutableStateOf("")
+    }
+
+    LaunchedEffect(paymentResultMessage) {
+        if (paymentResultMessage.isNotBlank()) {
+            notice = paymentResultMessage
+        }
     }
 
     // ---------------------------------------------------------
@@ -92,7 +149,6 @@ fun ALMobileApp() {
     var price by rememberSaveable { mutableStateOf("") }
     var term by rememberSaveable { mutableStateOf("") }
 
-    // Fixed APR used for the application estimate.
     val fixedAprPercent = 4.0
 
     var aprPercent by rememberSaveable {
@@ -122,7 +178,6 @@ fun ALMobileApp() {
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
-
     var firstName by rememberSaveable { mutableStateOf("") }
     var lastName by rememberSaveable { mutableStateOf("") }
     var dateOfBirth by rememberSaveable { mutableStateOf("") }
@@ -137,6 +192,10 @@ fun ALMobileApp() {
 
     var isSendingReset by rememberSaveable {
         mutableStateOf(false)
+    }
+
+    var signedIn by remember {
+        mutableStateOf(repo.currentUid() != null)
     }
 
     // ---------------------------------------------------------
@@ -156,7 +215,7 @@ fun ALMobileApp() {
     }
 
     // ---------------------------------------------------------
-    // PAYMENT / ESTIMATE STATE
+    // PAYMENT STATE
     // ---------------------------------------------------------
 
     var showMortgageEstimate by rememberSaveable {
@@ -179,6 +238,10 @@ fun ALMobileApp() {
         mutableIntStateOf(5)
     }
 
+    var isSendingMessage by rememberSaveable {
+        mutableStateOf(false)
+    }
+
     var isSubmittingSupport by rememberSaveable {
         mutableStateOf(false)
     }
@@ -186,6 +249,10 @@ fun ALMobileApp() {
     var isSubmittingReview by rememberSaveable {
         mutableStateOf(false)
     }
+
+    // ---------------------------------------------------------
+    // CALCULATION RESULTS
+    // ---------------------------------------------------------
 
     var result by remember {
         mutableStateOf<AffordabilityResult?>(null)
@@ -195,29 +262,93 @@ fun ALMobileApp() {
         mutableStateOf<ValuationResult?>(null)
     }
 
-    // ---------------------------------------------------------
-    // REPOSITORY
-    // ---------------------------------------------------------
-
-    val repo = remember {
-        FirebaseRepository()
-    }
-
-    val scope = rememberCoroutineScope()
-
-    var signedIn by remember {
-        mutableStateOf(repo.currentUid() != null)
-    }
-
     val currency = remember {
-        NumberFormat.getCurrencyInstance(
-            Locale.forLanguageTag("en-IE")
-        )
+        NumberFormat.getCurrencyInstance(euroLocale)
     }
 
     // ---------------------------------------------------------
-    // MAIN SCAFFOLD
+    // SESSION MANAGEMENT
     // ---------------------------------------------------------
+
+    fun refreshSession(): Boolean {
+        val active = repo.currentUid() != null
+        signedIn = active
+        return active
+    }
+
+    fun requireSignIn(): Boolean {
+        if (!refreshSession()) {
+            notice = "Please sign in to continue."
+            screen = Screen.AUTH
+            return false
+        }
+
+        return true
+    }
+
+    // ---------------------------------------------------------
+    // STRIPE PAYMENT SHEET
+    // ---------------------------------------------------------
+    fun startPayment(paymentType: String) {
+
+        when {
+
+            !requireSignIn() -> Unit
+
+            savedApplicationId.isBlank() -> {
+                notice =
+                    "Save an application before requesting payment."
+            }
+
+            isCreatingPayment -> Unit
+
+            else -> {
+
+                isCreatingPayment = true
+                notice = ""
+
+                scope.launch {
+
+                    try {
+
+                        val payment = repo.createPaymentIntent(
+                            savedApplicationId,
+                            paymentType
+                        )
+
+                        val clientSecret =
+                            payment["clientSecret"] as? String
+                                ?: error(
+                                    "Payment server did not return a valid client secret."
+                                )
+
+                        paymentSheet.presentWithPaymentIntent(
+                            clientSecret,
+                            PaymentSheet.Configuration.Builder(
+                                "AL-Mobile"
+                            ).build()
+                        )
+
+                    } catch (e: Exception) {
+
+                        notice = e.message
+                            ?: "Unable to start payment."
+
+                        refreshSession()
+
+                    } finally {
+
+                        isCreatingPayment = false
+                    }
+                }
+            }
+        }
+    }
+
+
+    // =========================================================
+    // MAIN SCAFFOLD
+    // =========================================================
 
     Scaffold(
 
@@ -230,7 +361,6 @@ fun ALMobileApp() {
                 },
 
                 navigationIcon = {
-
                     Icon(
                         Icons.Default.Home,
                         contentDescription = "Home",
@@ -255,7 +385,6 @@ fun ALMobileApp() {
                                 screen = Screen.HOME
                             }
                         ) {
-
                             Icon(
                                 Icons.Default.Logout,
                                 contentDescription = "Sign out"
@@ -276,7 +405,9 @@ fun ALMobileApp() {
                     icon = {
                         Icon(Icons.Default.Dashboard, null)
                     },
-                    label = { Text("Home") }
+                    label = {
+                        Text("Home")
+                    }
                 )
 
                 NavigationBarItem(
@@ -287,7 +418,9 @@ fun ALMobileApp() {
                     icon = {
                         Icon(Icons.Default.Calculate, null)
                     },
-                    label = { Text("Afford") }
+                    label = {
+                        Text("Afford")
+                    }
                 )
 
                 NavigationBarItem(
@@ -298,7 +431,9 @@ fun ALMobileApp() {
                     icon = {
                         Icon(Icons.Default.House, null)
                     },
-                    label = { Text("Property") }
+                    label = {
+                        Text("Property")
+                    }
                 )
 
                 NavigationBarItem(
@@ -309,7 +444,9 @@ fun ALMobileApp() {
                     icon = {
                         Icon(Icons.Default.Timeline, null)
                     },
-                    label = { Text("Status") }
+                    label = {
+                        Text("Status")
+                    }
                 )
             }
         }
@@ -317,7 +454,6 @@ fun ALMobileApp() {
     ) { padding ->
 
         Column(
-
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
@@ -325,7 +461,6 @@ fun ALMobileApp() {
                 .padding(16.dp),
 
             verticalArrangement = Arrangement.spacedBy(12.dp)
-
         ) {
 
             // -------------------------------------------------
@@ -335,7 +470,6 @@ fun ALMobileApp() {
             if (notice.isNotBlank()) {
 
                 AssistChip(
-
                     onClick = {
                         notice = ""
                     },
@@ -350,9 +484,9 @@ fun ALMobileApp() {
                 )
             }
 
-            // -------------------------------------------------
-            // SCREEN ROUTING
-            // -------------------------------------------------
+            // =================================================
+            // SCREEN CONTENT
+            // =================================================
 
             when (screen) {
 
@@ -473,7 +607,7 @@ fun ALMobileApp() {
                 }
 
                 // =============================================
-                // AUTHENTICATION
+                // LOGIN
                 // =============================================
 
                 Screen.AUTH -> {
@@ -483,14 +617,13 @@ fun ALMobileApp() {
                         style = MaterialTheme.typography.headlineSmall
                     )
 
-                    Text(
-                        "Log in to access your AL-Mobile account."
-                    )
+                    Text("Log in to access your AL-Mobile account.")
 
                     Field(
                         label = "Email",
                         value = email,
-                        example = "e.g. name@example.com"
+                        example = "e.g. name@example.com",
+                        keyboardType = KeyboardType.Email
                     ) {
                         email = it
                     }
@@ -498,13 +631,13 @@ fun ALMobileApp() {
                     Field(
                         label = "Password",
                         value = password,
-                        example = "Enter your password"
+                        example = "Enter your password",
+                        keyboardType = KeyboardType.Password
                     ) {
                         password = it
                     }
 
                     Button(
-
                         onClick = {
 
                             when {
@@ -531,11 +664,21 @@ fun ALMobileApp() {
                                                 password
                                             )
 
-                                            signedIn = repo.currentUid() != null
+                                            signedIn =
+                                                repo.currentUid() != null
+
                                             password = ""
 
-                                            notice = "Signed in successfully."
-                                            screen = Screen.HOME
+                                            if (signedIn) {
+
+                                                notice = "Signed in successfully."
+                                                screen = Screen.HOME
+
+                                            } else {
+
+                                                notice =
+                                                    "Login completed, but no active session was found."
+                                            }
 
                                         } catch (e: Exception) {
 
@@ -552,7 +695,6 @@ fun ALMobileApp() {
                         },
 
                         enabled = !isAuthenticating,
-
                         modifier = Modifier.fillMaxWidth()
 
                     ) {
@@ -574,36 +716,39 @@ fun ALMobileApp() {
                     }
 
                     TextButton(
-
                         onClick = {
 
-                            if (email.isBlank()) {
+                            when {
 
-                                notice = "Enter your email address first."
+                                email.isBlank() ->
+                                    notice = "Enter your email address first."
 
-                            } else if (isSendingReset) {
+                                isSendingReset -> Unit
 
-                                Unit
+                                else -> {
 
-                            } else {
+                                    isSendingReset = true
 
-                                isSendingReset = true
+                                    scope.launch {
 
-                                scope.launch {
+                                        try {
 
-                                    try {
+                                            repo.sendPasswordReset(
+                                                email.trim()
+                                            )
 
-                                        repo.sendPasswordReset(email.trim())
-                                        notice = "Password reset email sent."
+                                            notice =
+                                                "Password reset email sent."
 
-                                    } catch (e: Exception) {
+                                        } catch (e: Exception) {
 
-                                        notice = e.message
-                                            ?: "Unable to send password reset email."
+                                            notice = e.message
+                                                ?: "Unable to send password reset email."
 
-                                    } finally {
+                                        } finally {
 
-                                        isSendingReset = false
+                                            isSendingReset = false
+                                        }
                                     }
                                 }
                             }
@@ -699,7 +844,8 @@ fun ALMobileApp() {
                             Field(
                                 "Email address",
                                 email,
-                                example = "e.g. name@example.com"
+                                example = "e.g. name@example.com",
+                                keyboardType = KeyboardType.Email
                             ) {
                                 email = it
                             }
@@ -707,7 +853,8 @@ fun ALMobileApp() {
                             Field(
                                 "Password (10+ characters)",
                                 password,
-                                example = "Enter your password"
+                                example = "Enter your password",
+                                keyboardType = KeyboardType.Password
                             ) {
                                 password = it
                             }
@@ -715,7 +862,8 @@ fun ALMobileApp() {
                             Field(
                                 "Confirm password",
                                 confirmPassword,
-                                example = "Re-enter your password"
+                                example = "Re-enter your password",
+                                keyboardType = KeyboardType.Password
                             ) {
                                 confirmPassword = it
                             }
@@ -726,23 +874,27 @@ fun ALMobileApp() {
                             )
 
                             Button(
-
                                 onClick = {
 
                                     val formatter = DateTimeFormatter
-                                        .ofPattern("dd-MM-uuuu", Locale.UK)
-                                        .withResolverStyle(ResolverStyle.STRICT)
+                                        .ofPattern(
+                                            "dd-MM-uuuu",
+                                            Locale.UK
+                                        )
+                                        .withResolverStyle(
+                                            ResolverStyle.STRICT
+                                        )
 
-                                    val dobForApi = runCatching {
-
+                                    val parsedDob = runCatching {
                                         LocalDate.parse(
                                             dateOfBirth.trim(),
                                             formatter
-                                        ).format(
-                                            DateTimeFormatter.ISO_LOCAL_DATE
                                         )
-
                                     }.getOrNull()
+
+                                    val dobForApi = parsedDob?.format(
+                                        DateTimeFormatter.ISO_LOCAL_DATE
+                                    )
 
                                     when {
 
@@ -755,8 +907,7 @@ fun ALMobileApp() {
                                         dobForApi == null ->
                                             notice = "Enter a valid date of birth."
 
-                                        LocalDate.parse(dobForApi)
-                                            .isAfter(LocalDate.now()) ->
+                                        parsedDob!!.isAfter(LocalDate.now()) ->
                                             notice = "Date of birth cannot be in the future."
 
                                         email.isBlank() ->
@@ -805,7 +956,8 @@ fun ALMobileApp() {
                                                         dobForApi
                                                     )
 
-                                                    signedIn = repo.currentUid() != null
+                                                    signedIn =
+                                                        repo.currentUid() != null
 
                                                     password = ""
                                                     confirmPassword = ""
@@ -830,7 +982,6 @@ fun ALMobileApp() {
                                 },
 
                                 enabled = !isRegistering,
-
                                 modifier = Modifier.fillMaxWidth()
 
                             ) {
@@ -852,16 +1003,12 @@ fun ALMobileApp() {
                             }
 
                             OutlinedButton(
-
                                 onClick = {
                                     notice = ""
                                     screen = Screen.AUTH
                                 },
-
                                 enabled = !isRegistering,
-
                                 modifier = Modifier.fillMaxWidth()
-
                             ) {
 
                                 Icon(Icons.Default.ArrowBack, null)
@@ -890,7 +1037,8 @@ fun ALMobileApp() {
                     Field(
                         "Household annual gross income (€)",
                         income,
-                        example = "e.g. 80000"
+                        example = "e.g. 80000",
+                        keyboardType = KeyboardType.Decimal
                     ) {
                         income = it
                     }
@@ -898,7 +1046,8 @@ fun ALMobileApp() {
                     Field(
                         "Annual debt repayments (€)",
                         debts,
-                        example = "e.g. 12000"
+                        example = "e.g. 12000",
+                        keyboardType = KeyboardType.Decimal
                     ) {
                         debts = it
                     }
@@ -906,7 +1055,8 @@ fun ALMobileApp() {
                     Field(
                         "Deposit (€)",
                         deposit,
-                        example = "e.g. 40000"
+                        example = "e.g. 40000",
+                        keyboardType = KeyboardType.Decimal
                     ) {
                         deposit = it
                     }
@@ -914,7 +1064,8 @@ fun ALMobileApp() {
                     Field(
                         "Property price (€)",
                         price,
-                        example = "e.g. 350000"
+                        example = "e.g. 350000",
+                        keyboardType = KeyboardType.Decimal
                     ) {
                         price = it
                     }
@@ -922,67 +1073,58 @@ fun ALMobileApp() {
                     Field(
                         "Mortgage term (years)",
                         term,
-                        example = "e.g. 30"
+                        example = "e.g. 30",
+                        keyboardType = KeyboardType.Number
                     ) {
                         term = it
                     }
 
                     ExposedDropdownMenuBox(
-
                         expanded = aprDropdownExpanded,
-
                         onExpandedChange = {
                             aprDropdownExpanded = !aprDropdownExpanded
                         },
-
                         modifier = Modifier.fillMaxWidth()
-
                     ) {
 
                         OutlinedTextField(
-
                             value = "%.1f%%".format(
                                 Locale.UK,
                                 aprPercent
                             ),
-
                             onValueChange = {},
-
                             readOnly = true,
-
                             label = {
                                 Text("Estimated APR")
                             },
-
                             trailingIcon = {
                                 ExposedDropdownMenuDefaults.TrailingIcon(
                                     expanded = aprDropdownExpanded
                                 )
                             },
-
                             modifier = Modifier
                                 .menuAnchor()
                                 .fillMaxWidth()
                         )
 
                         ExposedDropdownMenu(
-
                             expanded = aprDropdownExpanded,
-
                             onDismissRequest = {
                                 aprDropdownExpanded = false
                             }
-
                         ) {
 
                             aprOptions.forEach { apr ->
 
                                 DropdownMenuItem(
-
                                     text = {
-                                        Text("%.1f%%".format(Locale.UK, apr))
+                                        Text(
+                                            "%.1f%%".format(
+                                                Locale.UK,
+                                                apr
+                                            )
+                                        )
                                     },
-
                                     onClick = {
                                         aprPercent = apr
                                         aprDropdownExpanded = false
@@ -994,63 +1136,61 @@ fun ALMobileApp() {
                     }
 
                     Button(
-
                         onClick = {
 
-                            runCatching {
+                            val annualIncome = parseFiniteDouble(income)
+                            val annualDebt = parseFiniteDouble(debts)
+                            val depositValue = parseFiniteDouble(deposit)
+                            val propertyValue = parseFiniteDouble(price)
+                            val termYears = term.trim().toIntOrNull()
 
-                                val input = AffordabilityInput(
+                            when {
 
-                                    annualGrossIncome = income.toDouble(),
+                                annualIncome == null || annualIncome <= 0.0 ->
+                                    notice = "Enter a valid annual gross income."
 
-                                    annualDebtPayments = debts.toDouble(),
+                                annualDebt == null || annualDebt < 0.0 ->
+                                    notice = "Enter valid annual debt repayments."
 
-                                    deposit = deposit.toDouble(),
+                                depositValue == null || depositValue < 0.0 ->
+                                    notice = "Enter a valid deposit."
 
-                                    requestedTermYears = term.toInt(),
+                                propertyValue == null || propertyValue <= 0.0 ->
+                                    notice = "Enter a valid property price."
 
-                                    estimatedPropertyPrice = price.toDouble(),
+                                termYears == null || termYears !in 1..50 ->
+                                    notice = "Mortgage term must be between 1 and 50 years."
 
-                                    aprPercent = aprPercent
-                                )
+                                depositValue >= propertyValue ->
+                                    notice = "Deposit must be less than property price."
 
-                                require(input.annualGrossIncome > 0) {
-                                    "Income must be greater than zero."
+                                else -> {
+
+                                    runCatching {
+
+                                        AffordabilityCalculator.calculate(
+                                            AffordabilityInput(
+                                                annualGrossIncome = annualIncome,
+                                                annualDebtPayments = annualDebt,
+                                                deposit = depositValue,
+                                                requestedTermYears = termYears,
+                                                estimatedPropertyPrice = propertyValue,
+                                                aprPercent = aprPercent
+                                            )
+                                        )
+
+                                    }.onSuccess {
+
+                                        result = it
+                                        notice = ""
+
+                                    }.onFailure {
+
+                                        result = null
+                                        notice = it.message
+                                            ?: "Unable to calculate affordability."
+                                    }
                                 }
-
-                                require(input.annualDebtPayments >= 0) {
-                                    "Debt repayments cannot be negative."
-                                }
-
-                                require(input.deposit >= 0) {
-                                    "Deposit cannot be negative."
-                                }
-
-                                require(input.estimatedPropertyPrice > 0) {
-                                    "Property price must be greater than zero."
-                                }
-
-                                require(input.requestedTermYears in 1..50) {
-                                    "Mortgage term must be between 1 and 50 years."
-                                }
-
-                                require(input.deposit < input.estimatedPropertyPrice) {
-                                    "Deposit must be less than property price."
-                                }
-
-                                AffordabilityCalculator.calculate(input)
-
-                            }.onSuccess {
-
-                                result = it
-                                notice = ""
-
-                            }.onFailure {
-
-                                result = null
-
-                                notice = it.message
-                                    ?: "Check your inputs."
                             }
                         },
 
@@ -1079,7 +1219,9 @@ fun ALMobileApp() {
 
                         Metric(
                             "Estimated monthly repayment",
-                            currency.format(calculated.estimatedMonthlyRepayment)
+                            currency.format(
+                                calculated.estimatedMonthlyRepayment
+                            )
                         )
 
                         Metric(
@@ -1133,7 +1275,8 @@ fun ALMobileApp() {
                     Field(
                         "Floor area (m²)",
                         area,
-                        example = "e.g. 100"
+                        example = "e.g. 100",
+                        keyboardType = KeyboardType.Decimal
                     ) {
                         area = it
                     }
@@ -1141,7 +1284,8 @@ fun ALMobileApp() {
                     Field(
                         "Bedrooms",
                         bedrooms,
-                        example = "e.g. 3"
+                        example = "e.g. 3",
+                        keyboardType = KeyboardType.Number
                     ) {
                         bedrooms = it
                     }
@@ -1167,18 +1311,20 @@ fun ALMobileApp() {
                     )
 
                     Button(
-
                         onClick = {
+
+                            val areaValue = parseFiniteDouble(area)
+                            val bedroomCount = bedrooms.trim().toIntOrNull()
 
                             when {
 
                                 county !in irishCounties ->
                                     notice = "Please select a county from the dropdown."
 
-                                area.toDoubleOrNull()?.let { it <= 0.0 } != false ->
+                                areaValue == null || areaValue <= 0.0 ->
                                     notice = "Enter a valid floor area."
 
-                                bedrooms.toIntOrNull()?.let { it <= 0 } != false ->
+                                bedroomCount == null || bedroomCount <= 0 ->
                                     notice = "Enter a valid number of bedrooms."
 
                                 propertyType !in propertyTypes ->
@@ -1192,13 +1338,11 @@ fun ALMobileApp() {
                                     valuation = null
 
                                     notice =
-                                        "Valuation API is not configured. Configure your valuation endpoint."
+                                        "Valuation service is not configured. Connect your valuation API to enable estimates."
                                 }
                             }
                         },
-
                         modifier = Modifier.fillMaxWidth()
-
                     ) {
                         Text("Get ML valuation")
                     }
@@ -1214,13 +1358,13 @@ fun ALMobileApp() {
                     }
 
                     Text(
-                        "The valuation API URL and authentication must be configured by your team.",
+                        "The valuation API URL, authentication and response mapping must be configured by your team.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
 
                 // =============================================
-                // COMPLETE LOAN APPLICATION
+                // LOAN APPLICATION
                 // =============================================
 
                 Screen.APPLY -> {
@@ -1233,8 +1377,6 @@ fun ALMobileApp() {
                     Text(
                         "Enter your financial and property details to prepare your mortgage application."
                     )
-
-                    // FINANCIAL DETAILS
 
                     Card {
 
@@ -1251,7 +1393,8 @@ fun ALMobileApp() {
                             Field(
                                 "Household annual gross income (€)",
                                 income,
-                                example = "e.g. 80000"
+                                example = "e.g. 80000",
+                                keyboardType = KeyboardType.Decimal
                             ) {
                                 income = it
                             }
@@ -1259,7 +1402,8 @@ fun ALMobileApp() {
                             Field(
                                 "Annual debt repayments (€)",
                                 debts,
-                                example = "e.g. 12000"
+                                example = "e.g. 12000",
+                                keyboardType = KeyboardType.Decimal
                             ) {
                                 debts = it
                             }
@@ -1267,7 +1411,8 @@ fun ALMobileApp() {
                             Field(
                                 "Deposit (€)",
                                 deposit,
-                                example = "e.g. 40000"
+                                example = "e.g. 40000",
+                                keyboardType = KeyboardType.Decimal
                             ) {
                                 deposit = it
                             }
@@ -1275,7 +1420,8 @@ fun ALMobileApp() {
                             Field(
                                 "Property price (€)",
                                 price,
-                                example = "e.g. 350000"
+                                example = "e.g. 350000",
+                                keyboardType = KeyboardType.Decimal
                             ) {
                                 price = it
                             }
@@ -1283,14 +1429,13 @@ fun ALMobileApp() {
                             Field(
                                 "Mortgage term (years)",
                                 term,
-                                example = "e.g. 30"
+                                example = "e.g. 30",
+                                keyboardType = KeyboardType.Number
                             ) {
                                 term = it
                             }
                         }
                     }
-
-                    // PROPERTY DETAILS
 
                     Card {
 
@@ -1314,7 +1459,8 @@ fun ALMobileApp() {
                             Field(
                                 "Floor area (m²)",
                                 area,
-                                example = "e.g. 100"
+                                example = "e.g. 100",
+                                keyboardType = KeyboardType.Decimal
                             ) {
                                 area = it
                             }
@@ -1322,7 +1468,8 @@ fun ALMobileApp() {
                             Field(
                                 "Bedrooms",
                                 bedrooms,
-                                example = "e.g. 3"
+                                example = "e.g. 3",
+                                keyboardType = KeyboardType.Number
                             ) {
                                 bedrooms = it
                             }
@@ -1349,15 +1496,13 @@ fun ALMobileApp() {
                         }
                     }
 
-                    // PARSE INPUTS
-
-                    val annualIncome = income.toDoubleOrNull()
-                    val annualDebt = debts.toDoubleOrNull()
-                    val depositValue = deposit.toDoubleOrNull()
-                    val propertyValue = price.toDoubleOrNull()
-                    val termYears = term.toIntOrNull()
-                    val areaValue = area.toDoubleOrNull()
-                    val bedroomCount = bedrooms.toIntOrNull()
+                    val annualIncome = parseFiniteDouble(income)
+                    val annualDebt = parseFiniteDouble(debts)
+                    val depositValue = parseFiniteDouble(deposit)
+                    val propertyValue = parseFiniteDouble(price)
+                    val termYears = term.trim().toIntOrNull()
+                    val areaValue = parseFiniteDouble(area)
+                    val bedroomCount = bedrooms.trim().toIntOrNull()
 
                     val requestedLoan = if (
                         depositValue != null &&
@@ -1367,8 +1512,6 @@ fun ALMobileApp() {
                     } else {
                         0.0
                     }
-
-                    // REPAYMENT ESTIMATE
 
                     val applicationResult = remember(
                         income,
@@ -1381,28 +1524,40 @@ fun ALMobileApp() {
 
                         runCatching {
 
+                            val parsedIncome = parseFiniteDouble(income)
+                                ?: error("Invalid income")
+
+                            val parsedDebt = parseFiniteDouble(debts)
+                                ?: error("Invalid debt")
+
+                            val parsedDeposit = parseFiniteDouble(deposit)
+                                ?: error("Invalid deposit")
+
+                            val parsedPrice = parseFiniteDouble(price)
+                                ?: error("Invalid property price")
+
+                            val parsedTerm = term.trim().toIntOrNull()
+                                ?: error("Invalid term")
+
+                            require(parsedIncome > 0.0)
+                            require(parsedDebt >= 0.0)
+                            require(parsedDeposit >= 0.0)
+                            require(parsedPrice > parsedDeposit)
+                            require(parsedTerm in 1..50)
+
                             AffordabilityCalculator.calculate(
-
                                 AffordabilityInput(
-
-                                    annualGrossIncome = income.toDouble(),
-
-                                    annualDebtPayments = debts.toDouble(),
-
-                                    deposit = deposit.toDouble(),
-
-                                    requestedTermYears = term.toInt(),
-
-                                    estimatedPropertyPrice = price.toDouble(),
-
+                                    annualGrossIncome = parsedIncome,
+                                    annualDebtPayments = parsedDebt,
+                                    deposit = parsedDeposit,
+                                    requestedTermYears = parsedTerm,
+                                    estimatedPropertyPrice = parsedPrice,
                                     aprPercent = fixedAprPercent
                                 )
                             )
 
                         }.getOrNull()
                     }
-
-                    // ESTIMATED PAYMENTS
 
                     Card {
 
@@ -1412,7 +1567,7 @@ fun ALMobileApp() {
                         ) {
 
                             Text(
-                                "3. Estimated Payments",
+                                "3. Estimated payments",
                                 style = MaterialTheme.typography.titleMedium
                             )
 
@@ -1422,15 +1577,17 @@ fun ALMobileApp() {
 
                             Button(
                                 onClick = {
-                                    showMortgageEstimate = !showMortgageEstimate
+                                    showMortgageEstimate =
+                                        !showMortgageEstimate
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+
                                 Text(
                                     if (showMortgageEstimate) {
                                         "Hide mortgage estimate"
                                     } else {
-                                        "Would you like to see an estimate?"
+                                        "Show mortgage estimate"
                                     }
                                 )
                             }
@@ -1441,7 +1598,11 @@ fun ALMobileApp() {
 
                                 Metric(
                                     "Requested mortgage",
-                                    currency.format(requestedLoan.coerceAtLeast(0.0))
+                                    if (requestedLoan > 0.0) {
+                                        currency.format(requestedLoan)
+                                    } else {
+                                        "Not available"
+                                    }
                                 )
 
                                 Metric(
@@ -1451,20 +1612,28 @@ fun ALMobileApp() {
 
                                 Metric(
                                     "Indicative APR",
-                                    "%.1f%%".format(Locale.UK, fixedAprPercent)
+                                    "%.1f%%".format(
+                                        Locale.UK,
+                                        fixedAprPercent
+                                    )
                                 )
 
                                 Metric(
                                     "Estimated monthly repayment",
                                     applicationResult?.let {
-                                        currency.format(it.estimatedMonthlyRepayment)
+                                        currency.format(
+                                            it.estimatedMonthlyRepayment
+                                        )
                                     } ?: "Enter valid financial details"
                                 )
 
                                 Metric(
                                     "Estimated LTV",
                                     applicationResult?.let {
-                                        "%.1f%%".format(Locale.UK, it.ltvPercent)
+                                        "%.1f%%".format(
+                                            Locale.UK,
+                                            it.ltvPercent
+                                        )
                                     } ?: "Not available"
                                 )
 
@@ -1476,20 +1645,16 @@ fun ALMobileApp() {
                                 )
 
                                 Text(
-                                    "This mortgage estimate is provided for illustrative " +
-                                            "purposes only. The APR and estimated repayments " +
-                                            "are indicative and may change. The figures may " +
-                                            "be amended following further assessment. This " +
-                                            "estimate does not constitute a mortgage offer, " +
-                                            "approval, or guarantee of lending.",
+                                    "This mortgage estimate is illustrative only. " +
+                                            "The APR and estimated repayments are indicative " +
+                                            "and may change. This estimate does not constitute " +
+                                            "a mortgage offer, approval or guarantee of lending.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
-
-                    // SAVE APPLICATION
 
                     if (!signedIn) {
 
@@ -1510,7 +1675,6 @@ fun ALMobileApp() {
                     } else {
 
                         Button(
-
                             onClick = {
 
                                 when {
@@ -1518,22 +1682,18 @@ fun ALMobileApp() {
                                     isSavingApplication -> Unit
 
                                     annualIncome == null ||
-                                            !annualIncome.isFinite() ||
                                             annualIncome <= 0.0 ->
                                         notice = "Enter a valid annual gross income."
 
                                     annualDebt == null ||
-                                            !annualDebt.isFinite() ||
                                             annualDebt < 0.0 ->
                                         notice = "Enter valid annual debt repayments."
 
                                     depositValue == null ||
-                                            !depositValue.isFinite() ||
                                             depositValue < 0.0 ->
                                         notice = "Enter a valid deposit."
 
                                     propertyValue == null ||
-                                            !propertyValue.isFinite() ||
                                             propertyValue <= 0.0 ->
                                         notice = "Enter a valid property price."
 
@@ -1547,13 +1707,10 @@ fun ALMobileApp() {
                                     county !in irishCounties ->
                                         notice = "Please select a valid county."
 
-                                    areaValue == null ||
-                                            !areaValue.isFinite() ||
-                                            areaValue <= 0.0 ->
+                                    areaValue == null || areaValue <= 0.0 ->
                                         notice = "Enter a valid floor area."
 
-                                    bedroomCount == null ||
-                                            bedroomCount <= 0 ->
+                                    bedroomCount == null || bedroomCount <= 0 ->
                                         notice = "Enter a valid number of bedrooms."
 
                                     propertyType !in propertyTypes ->
@@ -1562,12 +1719,7 @@ fun ALMobileApp() {
                                     ber !in berRatings ->
                                         notice = "Please select a valid BER rating."
 
-                                    repo.currentUid() == null -> {
-
-                                        signedIn = false
-                                        notice = "Your session has expired. Please sign in."
-                                        screen = Screen.AUTH
-                                    }
+                                    !requireSignIn() -> Unit
 
                                     else -> {
 
@@ -1578,39 +1730,28 @@ fun ALMobileApp() {
 
                                             try {
 
-                                                val loanId = repo.saveApplication(
-
-                                                    LoanApplication(
-
-                                                        annualGrossIncome = annualIncome,
-
-                                                        annualDebtPayments = annualDebt,
-
-                                                        deposit = depositValue,
-
-                                                        requestedTermYears = termYears,
-
-                                                        propertyCounty = county.trim(),
-
-                                                        propertyPrice = propertyValue,
-
-                                                        propertyFloorAreaSqM = areaValue,
-
-                                                        propertyBedrooms = bedroomCount,
-
-                                                        propertyType = propertyType.trim(),
-
-                                                        berRating = ber.trim(),
-
-                                                        aprPercent = fixedAprPercent
+                                                val loanId =
+                                                    repo.saveApplication(
+                                                        LoanApplication(
+                                                            annualGrossIncome = annualIncome,
+                                                            annualDebtPayments = annualDebt,
+                                                            deposit = depositValue,
+                                                            requestedTermYears = termYears,
+                                                            propertyCounty = county.trim(),
+                                                            propertyPrice = propertyValue,
+                                                            propertyFloorAreaSqM = areaValue,
+                                                            propertyBedrooms = bedroomCount,
+                                                            propertyType = propertyType.trim(),
+                                                            berRating = ber.trim(),
+                                                            aprPercent = fixedAprPercent
+                                                        )
                                                     )
-                                                )
 
                                                 savedApplicationId = loanId
                                                 applicationSaved = true
 
                                                 notice =
-                                                    "Your mortgage application draft was saved successfully."
+                                                    "Your mortgage application draft was saved."
 
                                                 screen = Screen.STATUS
 
@@ -1619,9 +1760,7 @@ fun ALMobileApp() {
                                                 notice = e.message
                                                     ?: "Unable to save your application."
 
-                                                if (repo.currentUid() == null) {
-                                                    signedIn = false
-                                                }
+                                                refreshSession()
 
                                             } finally {
 
@@ -1633,7 +1772,6 @@ fun ALMobileApp() {
                             },
 
                             enabled = !isSavingApplication,
-
                             modifier = Modifier.fillMaxWidth()
 
                         ) {
@@ -1674,7 +1812,8 @@ fun ALMobileApp() {
                     }
 
                     Text(
-                        "Saving a draft does not constitute a mortgage offer or approval.",
+                        "Saving a draft does not constitute a mortgage offer, " +
+                                "formal application submission or approval.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -1704,7 +1843,6 @@ fun ALMobileApp() {
                     }
 
                     Button(
-
                         onClick = {
 
                             when {
@@ -1712,10 +1850,19 @@ fun ALMobileApp() {
                                 chat.isBlank() ->
                                     notice = "Enter a message first."
 
+                                chat.length > 4000 ->
+                                    notice = "Message cannot exceed 4000 characters."
+
+                                !requireSignIn() -> Unit
+
                                 savedApplicationId.isBlank() ->
                                     notice = "Save a mortgage application before messaging."
 
+                                isSendingMessage -> Unit
+
                                 else -> {
+
+                                    isSendingMessage = true
 
                                     scope.launch {
 
@@ -1733,16 +1880,37 @@ fun ALMobileApp() {
 
                                             notice = e.message
                                                 ?: "Unable to send message."
+
+                                            refreshSession()
+
+                                        } finally {
+
+                                            isSendingMessage = false
                                         }
                                     }
                                 }
                             }
                         },
 
+                        enabled = !isSendingMessage,
                         modifier = Modifier.fillMaxWidth()
 
                     ) {
-                        Text("Send message")
+
+                        if (isSendingMessage) {
+
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sending...")
+
+                        } else {
+
+                            Text("Send message")
+                        }
                     }
                 }
 
@@ -1758,80 +1926,72 @@ fun ALMobileApp() {
                     )
 
                     Text(
-                        "Sandbox checkout for appraisal or application verification fees."
+                        "Choose the service you want to pay for."
                     )
 
-                    Text(
-                        "The app requests a PaymentIntent from Firebase Cloud Functions. " +
-                                "Never put a Stripe secret key in Android."
-                    )
+                    Card {
 
-                    Button(
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
 
-                        onClick = {
-
-                            when {
-
-                                !signedIn ->
-                                    notice = "Please sign in before making a payment."
-
-                                savedApplicationId.isBlank() ->
-                                    notice = "Save an application before requesting payment."
-
-                                isCreatingPayment -> Unit
-
-                                else -> {
-
-                                    isCreatingPayment = true
-
-                                    scope.launch {
-
-                                        try {
-
-                                            repo.createPaymentIntent(
-                                                savedApplicationId,
-                                                "APPLICATION"
-                                            )
-
-                                            notice =
-                                                "Payment intent created successfully. " +
-                                                        "Connect the returned client secret to Stripe PaymentSheet."
-
-                                        } catch (e: Exception) {
-
-                                            notice = e.message
-                                                ?: "Unable to create payment intent."
-
-                                        } finally {
-
-                                            isCreatingPayment = false
-                                        }
-                                    }
-                                }
-                            }
-                        },
-
-                        enabled = !isCreatingPayment,
-
-                        modifier = Modifier.fillMaxWidth()
-
-                    ) {
-
-                        if (isCreatingPayment) {
-
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp
+                            Text(
+                                "Fast-track appraisal",
+                                style = MaterialTheme.typography.titleMedium
                             )
 
-                            Spacer(Modifier.width(8.dp))
-                            Text("Creating payment...")
+                            Text("€49.00")
 
-                        } else {
-
-                            Text("Continue to sandbox payment")
+                            Button(
+                                onClick = {
+                                    startPayment("APPRAISAL")
+                                },
+                                enabled = !isCreatingPayment,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Pay €49.00")
+                            }
                         }
                     }
+
+                    Card {
+
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+
+                            Text(
+                                "Application verification",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+
+                            Text("€29.00")
+
+                            Button(
+                                onClick = {
+                                    startPayment("VERIFICATION")
+                                },
+                                enabled = !isCreatingPayment,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Pay €29.00")
+                            }
+                        }
+                    }
+
+                    if (isCreatingPayment) {
+
+                        CircularProgressIndicator()
+                        Text("Preparing secure checkout...")
+                    }
+
+                    Text(
+                        "Payments are processed securely through Stripe. " +
+                                "Your payment status is confirmed by the AL-Core server.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
 
                 // =============================================
@@ -1855,7 +2015,6 @@ fun ALMobileApp() {
                     }
 
                     Button(
-
                         onClick = {
 
                             when {
@@ -1866,8 +2025,7 @@ fun ALMobileApp() {
                                 support.length > 4000 ->
                                     notice = "Support message cannot exceed 4000 characters."
 
-                                !signedIn ->
-                                    notice = "Please sign in before submitting a support request."
+                                !requireSignIn() -> Unit
 
                                 isSubmittingSupport -> Unit
 
@@ -1887,12 +2045,16 @@ fun ALMobileApp() {
                                             )
 
                                             support = ""
-                                            notice = "Support request submitted successfully."
+
+                                            notice =
+                                                "Support request submitted successfully."
 
                                         } catch (e: Exception) {
 
                                             notice = e.message
                                                 ?: "Unable to submit support request."
+
+                                            refreshSession()
 
                                         } finally {
 
@@ -1904,7 +2066,6 @@ fun ALMobileApp() {
                         },
 
                         enabled = !isSubmittingSupport,
-
                         modifier = Modifier.fillMaxWidth()
 
                     ) {
@@ -1940,7 +2101,6 @@ fun ALMobileApp() {
                     Text("Your rating: $rating / 5")
 
                     Slider(
-
                         value = rating.toFloat(),
 
                         onValueChange = {
@@ -1948,7 +2108,6 @@ fun ALMobileApp() {
                         },
 
                         valueRange = 1f..5f,
-
                         steps = 3
                     )
 
@@ -1962,13 +2121,11 @@ fun ALMobileApp() {
                     }
 
                     Button(
-
                         onClick = {
 
                             when {
 
-                                !signedIn ->
-                                    notice = "Please sign in before submitting a review."
+                                !requireSignIn() -> Unit
 
                                 review.length > 1000 ->
                                     notice = "Review cannot exceed 1000 characters."
@@ -1998,6 +2155,8 @@ fun ALMobileApp() {
                                             notice = e.message
                                                 ?: "Unable to submit review."
 
+                                            refreshSession()
+
                                         } finally {
 
                                             isSubmittingReview = false
@@ -2008,7 +2167,6 @@ fun ALMobileApp() {
                         },
 
                         enabled = !isSubmittingReview,
-
                         modifier = Modifier.fillMaxWidth()
 
                     ) {
@@ -2099,13 +2257,11 @@ fun ALMobileApp() {
                             leadingContent = {
 
                                 Icon(
-
                                     if (index == 0 && applicationSaved) {
                                         Icons.Default.CheckCircle
                                     } else {
                                         Icons.Default.RadioButtonUnchecked
                                     },
-
                                     contentDescription = null
                                 )
                             },
@@ -2116,10 +2272,16 @@ fun ALMobileApp() {
 
                             supportingContent = {
 
-                                if (index == 0 && applicationSaved) {
-                                    Text("Application saved as a draft.")
-                                } else if (index > 0) {
-                                    Text("Pending workflow integration.")
+                                when {
+
+                                    index == 0 && applicationSaved ->
+                                        Text("Application saved as a draft.")
+
+                                    index == 0 ->
+                                        Text("No saved draft in this session.")
+
+                                    else ->
+                                        Text("Pending workflow integration.")
                                 }
                             }
                         )
@@ -2158,15 +2320,9 @@ private fun CountyDropdown(
         mutableStateOf(false)
     }
 
-    var filteredCounties by remember {
-        mutableStateOf(irishCounties)
-    }
+    val filteredCounties = remember(value) {
 
-    LaunchedEffect(value) {
-
-        delay(350)
-
-        filteredCounties = if (value.isBlank()) {
+        if (value.isBlank() || value in irishCounties) {
 
             irishCounties
 
@@ -2182,7 +2338,6 @@ private fun CountyDropdown(
     }
 
     ExposedDropdownMenuBox(
-
         expanded = expanded,
 
         onExpandedChange = {
@@ -2233,7 +2388,6 @@ private fun CountyDropdown(
         )
 
         ExposedDropdownMenu(
-
             expanded = expanded,
 
             onDismissRequest = {
@@ -2245,15 +2399,12 @@ private fun CountyDropdown(
             if (filteredCounties.isEmpty()) {
 
                 DropdownMenuItem(
-
                     text = {
                         Text("No matching counties")
                     },
-
                     onClick = {
                         expanded = false
                     },
-
                     enabled = false
                 )
 
@@ -2262,11 +2413,9 @@ private fun CountyDropdown(
                 filteredCounties.forEach { countyName ->
 
                     DropdownMenuItem(
-
                         text = {
                             Text(countyName)
                         },
-
                         onClick = {
                             onValueChange(countyName)
                             expanded = false
@@ -2297,7 +2446,6 @@ private fun SelectionDropdown(
     }
 
     ExposedDropdownMenuBox(
-
         expanded = expanded,
 
         onExpandedChange = {
@@ -2311,9 +2459,7 @@ private fun SelectionDropdown(
         OutlinedTextField(
 
             value = value,
-
             onValueChange = {},
-
             readOnly = true,
 
             label = {
@@ -2338,7 +2484,6 @@ private fun SelectionDropdown(
         )
 
         ExposedDropdownMenu(
-
             expanded = expanded,
 
             onDismissRequest = {
@@ -2350,11 +2495,9 @@ private fun SelectionDropdown(
             options.forEach { option ->
 
                 DropdownMenuItem(
-
                     text = {
                         Text(option)
                     },
-
                     onClick = {
                         onValueChange(option)
                         expanded = false
@@ -2375,6 +2518,7 @@ private fun Field(
     value: String,
     singleLine: Boolean = true,
     example: String = "Enter $label",
+    keyboardType: KeyboardType = KeyboardType.Text,
     onValue: (String) -> Unit
 ) {
 
@@ -2406,7 +2550,11 @@ private fun Field(
 
         singleLine = singleLine,
 
-        minLines = if (singleLine) 1 else 3
+        minLines = if (singleLine) 1 else 3,
+
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType
+        )
     )
 }
 
@@ -2423,7 +2571,6 @@ private fun Metric(
     Card {
 
         Row(
-
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
@@ -2432,7 +2579,12 @@ private fun Metric(
 
         ) {
 
-            Text(label)
+            Text(
+                label,
+                modifier = Modifier.weight(1f)
+            )
+
+            Spacer(Modifier.width(12.dp))
 
             Text(
                 value,
