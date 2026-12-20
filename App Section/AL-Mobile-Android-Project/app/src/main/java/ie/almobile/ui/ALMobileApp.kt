@@ -50,6 +50,10 @@ fun ALMobileApp() {
     var price by rememberSaveable { mutableStateOf("350000") }
     var term by rememberSaveable { mutableStateOf("30") }
 
+    // APR is fixed for the application screen.
+    // Replace this temporary value with the server-configured APR.
+    val fixedAprPercent = 4.0
+
     var aprPercent by rememberSaveable { mutableStateOf(4.0) }
     var aprDropdownExpanded by remember {
         mutableStateOf(false)
@@ -803,7 +807,7 @@ fun ALMobileApp() {
                     }
                 }
 
-                // PROPERTY
+                // PROPERTY CHECKER
                 Screen.PROPERTY -> {
 
                     Text(
@@ -857,7 +861,7 @@ fun ALMobileApp() {
                     )
                 }
 
-                // LOAN APPLICATION
+                // COMPLETE LOAN APPLICATION
                 Screen.APPLY -> {
 
                     Text(
@@ -866,14 +870,91 @@ fun ALMobileApp() {
                     )
 
                     Text(
-                        "Review your financial and property details before saving."
+                        "Enter your financial and property details to prepare your mortgage application."
                     )
 
+                    // FINANCIAL DETAILS
+                    Card {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+
+                            Text(
+                                "1. Financial details",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+
+                            Field(
+                                "Household annual gross income (€)",
+                                income
+                            ) {
+                                income = it
+                            }
+
+                            Field(
+                                "Annual debt repayments (€)",
+                                debts
+                            ) {
+                                debts = it
+                            }
+
+                            Field("Deposit (€)", deposit) {
+                                deposit = it
+                            }
+
+                            Field("Property price (€)", price) {
+                                price = it
+                            }
+
+                            Field("Mortgage term (years)", term) {
+                                term = it
+                            }
+                        }
+                    }
+
+                    // PROPERTY DETAILS
+                    Card {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+
+                            Text(
+                                "2. Property details",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+
+                            Field("County / location", county) {
+                                county = it
+                            }
+
+                            Field("Floor area (m²)", area) {
+                                area = it
+                            }
+
+                            Field("Bedrooms", bedrooms) {
+                                bedrooms = it
+                            }
+
+                            Field("Property type", propertyType) {
+                                propertyType = it
+                            }
+
+                            Field("BER rating", ber) {
+                                ber = it
+                            }
+                        }
+                    }
+
+                    // PARSE INPUTS
                     val annualIncome = income.toDoubleOrNull()
                     val annualDebt = debts.toDoubleOrNull()
                     val depositValue = deposit.toDoubleOrNull()
                     val propertyValue = price.toDoubleOrNull()
                     val termYears = term.toIntOrNull()
+                    val areaValue = area.toDoubleOrNull()
+                    val bedroomCount = bedrooms.toIntOrNull()
 
                     val requestedLoan =
                         if (
@@ -885,6 +966,31 @@ fun ALMobileApp() {
                             0.0
                         }
 
+                    // REPAYMENT ESTIMATE
+                    val applicationResult = remember(
+                        income,
+                        debts,
+                        deposit,
+                        price,
+                        term,
+                        fixedAprPercent
+                    ) {
+                        runCatching {
+
+                            AffordabilityCalculator.calculate(
+                                AffordabilityInput(
+                                    annualGrossIncome = income.toDouble(),
+                                    annualDebtPayments = debts.toDouble(),
+                                    deposit = deposit.toDouble(),
+                                    requestedTermYears = term.toInt(),
+                                    estimatedPropertyPrice = price.toDouble(),
+                                    aprPercent = fixedAprPercent
+                                )
+                            )
+                        }.getOrNull()
+                    }
+
+                    // MORTGAGE SUMMARY
                     Card {
                         Column(
                             Modifier.padding(16.dp),
@@ -892,49 +998,15 @@ fun ALMobileApp() {
                         ) {
 
                             Text(
-                                "Financial details",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-
-                            Metric(
-                                "Annual gross income",
-                                currency.format(annualIncome ?: 0.0)
-                            )
-
-                            Metric(
-                                "Annual debt repayments",
-                                currency.format(annualDebt ?: 0.0)
-                            )
-
-                            Metric(
-                                "Deposit",
-                                currency.format(depositValue ?: 0.0)
-                            )
-
-                            HorizontalDivider()
-
-                            Text(
-                                "Property details",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-
-                            Metric("County", county)
-
-                            Metric(
-                                "Property price",
-                                currency.format(propertyValue ?: 0.0)
-                            )
-
-                            HorizontalDivider()
-
-                            Text(
-                                "Mortgage details",
+                                "3. Mortgage summary",
                                 style = MaterialTheme.typography.titleMedium
                             )
 
                             Metric(
                                 "Requested mortgage",
-                                currency.format(requestedLoan.coerceAtLeast(0.0))
+                                currency.format(
+                                    requestedLoan.coerceAtLeast(0.0)
+                                )
                             )
 
                             Metric(
@@ -943,12 +1015,42 @@ fun ALMobileApp() {
                             )
 
                             Metric(
-                                "Estimated APR",
-                                "%.1f%%".format(Locale.UK, aprPercent)
+                                "Fixed APR",
+                                "%.1f%%".format(
+                                    Locale.UK,
+                                    fixedAprPercent
+                                )
+                            )
+
+                            Metric(
+                                "Estimated monthly repayment",
+                                applicationResult?.let {
+                                    currency.format(
+                                        it.estimatedMonthlyRepayment
+                                    )
+                                } ?: "Enter valid financial details"
+                            )
+
+                            Metric(
+                                "Estimated LTV",
+                                applicationResult?.let {
+                                    "%.1f%%".format(
+                                        Locale.UK,
+                                        it.ltvPercent
+                                    )
+                                } ?: "Not available"
+                            )
+
+                            Text(
+                                "The APR shown here is a temporary display value. " +
+                                        "Your backend must supply the actual fixed rate " +
+                                        "before a real application is submitted.",
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
                     }
 
+                    // SIGN-IN OR SAVE
                     if (!signedIn) {
 
                         Text(
@@ -1000,6 +1102,20 @@ fun ALMobileApp() {
                                     county.isBlank() ->
                                         notice = "Enter the property county."
 
+                                    areaValue == null ||
+                                            areaValue <= 0.0 ->
+                                        notice = "Enter a valid floor area."
+
+                                    bedroomCount == null ||
+                                            bedroomCount <= 0 ->
+                                        notice = "Enter a valid number of bedrooms."
+
+                                    propertyType.isBlank() ->
+                                        notice = "Enter the property type."
+
+                                    ber.isBlank() ->
+                                        notice = "Enter the BER rating."
+
                                     repo.currentUid() == null -> {
                                         signedIn = false
                                         notice = "Your session has expired. Please sign in."
@@ -1014,6 +1130,7 @@ fun ALMobileApp() {
                                         scope.launchSafe(
                                             {
 
+
                                                 repo.saveApplication(
                                                     LoanApplication(
                                                         annualGrossIncome = annualIncome,
@@ -1021,9 +1138,15 @@ fun ALMobileApp() {
                                                         deposit = depositValue,
                                                         requestedTermYears = termYears,
                                                         propertyCounty = county.trim(),
-                                                        propertyPrice = propertyValue
+                                                        propertyPrice = propertyValue,
+                                                        propertyFloorAreaSqM = areaValue,
+                                                        propertyBedrooms = bedroomCount,
+                                                        propertyType = propertyType.trim(),
+                                                        berRating = ber.trim(),
+                                                        aprPercent = fixedAprPercent
                                                     )
                                                 )
+
                                             },
                                             { error ->
 
@@ -1073,7 +1196,16 @@ fun ALMobileApp() {
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Back to affordability")
+                        Text("Back to affordability calculator")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            screen = Screen.PROPERTY
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open Fair-Price Property Checker")
                     }
 
                     Text(
