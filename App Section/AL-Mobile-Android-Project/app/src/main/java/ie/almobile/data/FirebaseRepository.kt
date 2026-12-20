@@ -1,3 +1,4 @@
+
 package ie.almobile.data
 
 import com.google.firebase.auth.FirebaseAuth
@@ -315,7 +316,7 @@ class FirebaseRepository(
     }
 
     // ---------------------------------------------------------
-    // SAVE LOAN APPLICATION AS A DRAFT
+    // SAVE OR UPDATE A DRAFT APPLICATION
     // ---------------------------------------------------------
 
     suspend fun saveApplication(
@@ -329,22 +330,31 @@ class FirebaseRepository(
 
         val uid = user.uid
 
-        require(app.annualGrossIncome.isFinite() &&
-                app.annualGrossIncome > 0.0) {
+        require(
+            app.annualGrossIncome.isFinite() &&
+                    app.annualGrossIncome > 0.0
+        ) {
             "Annual gross income must be greater than zero."
         }
 
-        require(app.annualDebtPayments.isFinite() &&
-                app.annualDebtPayments >= 0.0) {
+        require(
+            app.annualDebtPayments.isFinite() &&
+                    app.annualDebtPayments >= 0.0
+        ) {
             "Annual debt repayments cannot be negative."
         }
 
-        require(app.deposit.isFinite() && app.deposit >= 0.0) {
+        require(
+            app.deposit.isFinite() &&
+                    app.deposit >= 0.0
+        ) {
             "Deposit cannot be negative."
         }
 
-        require(app.propertyPrice.isFinite() &&
-                app.propertyPrice > 0.0) {
+        require(
+            app.propertyPrice.isFinite() &&
+                    app.propertyPrice > 0.0
+        ) {
             "Property price must be greater than zero."
         }
 
@@ -358,6 +368,17 @@ class FirebaseRepository(
 
         require(app.propertyCounty.isNotBlank()) {
             "Please enter the property county."
+        }
+
+        require(
+            app.propertyFloorAreaSqM.isFinite() &&
+                    app.propertyFloorAreaSqM > 0.0
+        ) {
+            "Please enter a valid property floor area."
+        }
+
+        require(app.propertyBedrooms > 0) {
+            "Please enter the number of bedrooms."
         }
 
         require(aprPercent.isFinite() && aprPercent in 0.0..100.0) {
@@ -379,8 +400,6 @@ class FirebaseRepository(
 
         val now = System.currentTimeMillis()
 
-        // Use a transaction so an existing submitted application
-        // cannot accidentally be overwritten as a new draft.
         db.runTransaction { transaction ->
 
             val existingSnapshot = transaction.get(applicationRef)
@@ -395,7 +414,8 @@ class FirebaseRepository(
             }
 
             val originalCreatedAt =
-                existingSnapshot.getLong("createdAtEpochMs") ?: app.createdAtEpochMs
+                existingSnapshot.getLong("createdAtEpochMs")
+                    ?: app.createdAtEpochMs
 
             val applicationData = hashMapOf<String, Any>(
                 "id" to applicationId,
@@ -413,8 +433,8 @@ class FirebaseRepository(
                 "updatedAtEpochMs" to now,
                 "propertyFloorAreaSqM" to app.propertyFloorAreaSqM,
                 "propertyBedrooms" to app.propertyBedrooms,
-                "propertyType" to app.propertyType,
-                "berRating" to app.berRating
+                "propertyType" to app.propertyType.trim(),
+                "berRating" to app.berRating.trim()
             )
 
             transaction.set(applicationRef, applicationData)
@@ -453,6 +473,7 @@ class FirebaseRepository(
          * If the app closes or the network fails, a retry uses
          * the same submissionLoanId rather than creating a new one.
          */
+
         val submissionData = db.runTransaction { transaction ->
 
             val snapshot = transaction.get(draftRef)
@@ -471,7 +492,6 @@ class FirebaseRepository(
             val currentStatus =
                 draft["status"] as? String ?: "DRAFT"
 
-            // If already submitted, return the existing loan ID.
             if (currentStatus == "SUBMITTED") {
                 val existingLoanId = draft["loanId"] as? String
                     ?: error("Submitted application is missing its loan ID.")
@@ -508,8 +528,7 @@ class FirebaseRepository(
 
         }.await()
 
-        // A repeat call after successful submission returns the
-        // already-created loan ID without calling the backend again.
+        // Already submitted: return its existing AL-Core loan ID.
         if (submissionData["status"] == "SUBMITTED") {
             return submissionData["loanId"] as String
         }
@@ -517,21 +536,21 @@ class FirebaseRepository(
         val loanId = submissionData["submissionLoanId"] as? String
             ?: error("Unable to generate a loan ID.")
 
-        val propertyPrice = (submissionData["propertyPrice"] as? Number)
-            ?.toDouble()
-            ?: error("Property price is missing.")
+        val propertyPrice =
+            (submissionData["propertyPrice"] as? Number)?.toDouble()
+                ?: error("Property price is missing.")
 
-        val deposit = (submissionData["deposit"] as? Number)
-            ?.toDouble()
-            ?: error("Deposit is missing.")
+        val deposit =
+            (submissionData["deposit"] as? Number)?.toDouble()
+                ?: error("Deposit is missing.")
 
-        val termYears = (submissionData["requestedTermYears"] as? Number)
-            ?.toInt()
-            ?: error("Mortgage term is missing.")
+        val termYears =
+            (submissionData["requestedTermYears"] as? Number)?.toInt()
+                ?: error("Mortgage term is missing.")
 
-        val aprPercent = (submissionData["aprPercent"] as? Number)
-            ?.toDouble()
-            ?: 4.0
+        val aprPercent =
+            (submissionData["aprPercent"] as? Number)?.toDouble()
+                ?: 4.0
 
         require(
             propertyPrice.isFinite() &&
@@ -604,7 +623,7 @@ class FirebaseRepository(
             "The server returned an unexpected loan ID."
         }
 
-        // Backend has confirmed the loan. Update the SAME document.
+        // Backend has confirmed the loan. Update the same document.
         val submittedAt = System.currentTimeMillis()
 
         draftRef.update(
@@ -620,7 +639,7 @@ class FirebaseRepository(
     }
 
     // ---------------------------------------------------------
-    // RETRIEVE APPLICATIONS
+    // RETRIEVE ALL APPLICATIONS FOR THE SIGNED-IN USER
     // ---------------------------------------------------------
 
     suspend fun getApplications(): List<Map<String, Any>> {
@@ -634,13 +653,27 @@ class FirebaseRepository(
             .get()
             .await()
 
-        return snapshot.documents.mapNotNull { document ->
-            document.data
-        }
+        return snapshot.documents
+            .mapNotNull { document ->
+
+                val data = document.data
+                    ?: return@mapNotNull null
+
+                // Always include the actual Firestore document ID.
+                // This is the ID required for editing and payments.
+                data.toMutableMap().apply {
+                    put("id", document.id)
+                }.toMap()
+            }
+            .sortedByDescending { application ->
+
+                (application["updatedAtEpochMs"] as? Number)
+                    ?.toLong() ?: 0L
+            }
     }
 
     // ---------------------------------------------------------
-    // RETRIEVE SINGLE APPLICATION
+    // RETRIEVE ONE APPLICATION
     // ---------------------------------------------------------
 
     suspend fun getApplication(
@@ -661,11 +694,16 @@ class FirebaseRepository(
             .get()
             .await()
 
-        return if (document.exists()) {
-            document.data
-        } else {
-            null
+        if (!document.exists()) {
+            return null
         }
+
+        val data = document.data
+            ?: return null
+
+        return data.toMutableMap().apply {
+            put("id", document.id)
+        }.toMap()
     }
 
     // ---------------------------------------------------------
