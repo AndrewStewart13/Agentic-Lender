@@ -53,6 +53,8 @@ export async function createPaymentIntent(
       });
     }
 
+    
+
     // Confirm the application belongs to this authenticated user.
     const applicationRef = db
       .collection("users")
@@ -61,6 +63,11 @@ export async function createPaymentIntent(
       .doc(applicationId);
 
     const applicationSnapshot = await applicationRef.get();
+
+    console.log("Payment lookup UID:", uid);
+    console.log("Borrower exists:", borrowerSnapshot.exists);
+    console.log("Application ID:", applicationId);
+    console.log("Application exists:", applicationSnapshot.exists);
 
     if (!applicationSnapshot.exists) {
       return res.status(404).json({

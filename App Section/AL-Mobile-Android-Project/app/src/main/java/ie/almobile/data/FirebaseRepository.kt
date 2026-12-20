@@ -3,7 +3,6 @@ package ie.almobile.data
 
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -14,8 +13,7 @@ import java.util.UUID
 
 class FirebaseRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(),
-    private val functions: FirebaseFunctions = FirebaseFunctions.getInstance()
+    private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
 
     companion object {
@@ -495,36 +493,51 @@ class FirebaseRepository(
             "Application ID is required."
         }
 
-        require(paymentType.isNotBlank()) {
-            "Payment type is required."
+        require(paymentType in listOf("APPRAISAL", "VERIFICATION")) {
+            "Invalid payment type."
         }
 
-        val result = functions
-            .getHttpsCallable("createPaymentIntent")
-            .call(
-                mapOf(
-                    "applicationId" to applicationId,
-                    "paymentType" to paymentType
+        // Get the authenticated Firebase user's ID token.
+        val token = getFirebaseIdToken()
+
+        // Prepare the payment request.
+        val requestBody = JSONObject().apply {
+            put("applicationId", applicationId)
+            put("paymentType", paymentType)
+        }
+
+        // Send the request directly to AL-Core.
+        val response = postJson(
+            "$API_BASE_URL/api/payments/create-intent",
+            requestBody,
+            token
+        )
+
+        if (!response.optBoolean("success", false)) {
+            error(
+                response.optString(
+                    "message",
+                    "Could not create payment."
                 )
             )
-            .await()
-
-        val response = result.getData()
-
-        if (response !is Map<*, *>) {
-            error("Invalid payment response.")
         }
 
-        val paymentData = mutableMapOf<String, Any>()
+        val clientSecret = response.optString("clientSecret")
 
-        for ((key, value) in response) {
-            if (key is String && value != null) {
-                paymentData[key] = value
-            }
+        if (clientSecret.isBlank() || clientSecret == "null") {
+            error("Payment server did not return a valid client secret.")
         }
 
-        return paymentData
+        return mapOf(
+            "clientSecret" to clientSecret,
+            "paymentIntentId" to response.getString("paymentIntentId"),
+            "paymentRecordId" to response.getString("paymentRecordId"),
+            "amount" to response.getInt("amount"),
+            "currency" to response.getString("currency"),
+            "paymentType" to response.getString("paymentType")
+        )
     }
+
 
     // ---------------------------------------------------------
     // RETRIEVE PAYMENT STATUS FROM AL-CORE BACKEND
