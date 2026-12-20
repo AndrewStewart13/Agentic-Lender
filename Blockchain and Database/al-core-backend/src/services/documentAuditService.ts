@@ -1,3 +1,4 @@
+
 import { createHash } from "node:crypto";
 import { loanRegistry } from "../blockchain/loanRegistry.js";
 import { db } from "../firebase/firebaseAdmin.js";
@@ -5,16 +6,8 @@ import { FieldValue } from "firebase-admin/firestore";
 import { ethers } from "ethers";
 
 /**
- * Calculates a SHA-256 hash of a document.
+ * Supported document types.
  */
-export function calculateDocumentHash(document: Buffer): string {
-  if (!document || document.length === 0) {
-    throw new Error("Document cannot be empty.");
-  }
-
-  return "0x" + createHash("sha256").update(document).digest("hex");
-}
-
 export type AuditDocumentType =
   | "CreditMemo"
   | "PropertyValuation"
@@ -27,6 +20,50 @@ const documentTypeMap: Record<AuditDocumentType, number> = {
 };
 
 /**
+ * Runtime validation of document types.
+ */
+function validateDocumentType(
+  value: unknown
+): asserts value is AuditDocumentType {
+  if (
+    typeof value !== "string" ||
+    !Object.prototype.hasOwnProperty.call(documentTypeMap, value)
+  ) {
+    throw new Error("Invalid document type.");
+  }
+}
+
+/**
+ * Validates loan IDs before using them in Firestore.
+ */
+function validateLoanId(loanId: string): void {
+  if (
+    typeof loanId !== "string" ||
+    !loanId.trim() ||
+    loanId !== loanId.trim() ||
+    loanId.length > 128 ||
+    loanId.includes("/") ||
+    /[\u0000-\u001F]/.test(loanId)
+  ) {
+    throw new Error("Invalid loan ID.");
+  }
+}
+
+/**
+ * Validates document buffers and calculates SHA-256.
+ */
+export function calculateDocumentHash(document: Buffer): string {
+  if (!Buffer.isBuffer(document) || document.length === 0) {
+    throw new Error("A non-empty document buffer is required.");
+  }
+
+  return (
+    "0x" +
+    createHash("sha256").update(document).digest("hex")
+  );
+}
+
+/**
  * Registers a new document version on the blockchain
  * and stores its metadata in Firestore.
  */
@@ -35,15 +72,14 @@ export async function registerDocumentHash(
   documentType: AuditDocumentType,
   document: Buffer
 ) {
-  if (!loanId.trim()) {
-    throw new Error("Loan ID cannot be empty.");
-  }
+  validateLoanId(loanId);
+  validateDocumentType(documentType);
 
   const documentHash = calculateDocumentHash(document);
   const blockchainLoanId = ethers.id(loanId);
   const typeNumber = documentTypeMap[documentType];
 
-  // Register the new version on the blockchain.
+  // Submit document hash to blockchain.
   const transaction = await loanRegistry.registerDocumentHash(
     blockchainLoanId,
     typeNumber,
@@ -56,16 +92,19 @@ export async function registerDocumentHash(
     throw new Error("Document hash registration failed.");
   }
 
-  // Read the latest version number assigned by the contract.
-  const latestVersionRaw = await loanRegistry.getLatestDocumentVersion(
-    blockchainLoanId,
-    typeNumber
-  );
+  // Read latest version assigned by the smart contract.
+  const latestVersionRaw =
+    await loanRegistry.getLatestDocumentVersion(
+      blockchainLoanId,
+      typeNumber
+    );
 
   const version = Number(latestVersionRaw);
 
   if (!Number.isSafeInteger(version) || version < 1) {
-    throw new Error("The contract returned an invalid document version.");
+    throw new Error(
+      "The contract returned an invalid document version."
+    );
   }
 
   const auditRef = db
@@ -74,13 +113,14 @@ export async function registerDocumentHash(
     .collection("auditTrail")
     .doc(documentType);
 
-  // Store each version separately so previous versions are preserved.
   const versionRef = auditRef
     .collection("versions")
     .doc(String(version));
 
+  // Preserve each version independently.
   await db.runTransaction(async (firestoreTransaction) => {
-    const existingVersion = await firestoreTransaction.get(versionRef);
+    const existingVersion =
+      await firestoreTransaction.get(versionRef);
 
     if (existingVersion.exists) {
       throw new Error(
@@ -94,7 +134,7 @@ export async function registerDocumentHash(
       documentHash,
       transactionHash: receipt.hash,
       blockNumber: receipt.blockNumber,
-      network: "localhost",
+      network: process.env.BLOCKCHAIN_NETWORK ?? "localhost",
       registrationStatus: "confirmed",
       registeredAt: FieldValue.serverTimestamp(),
     });
@@ -107,7 +147,7 @@ export async function registerDocumentHash(
         latestDocumentHash: documentHash,
         latestTransactionHash: receipt.hash,
         latestBlockNumber: receipt.blockNumber,
-        network: "localhost",
+        network: process.env.BLOCKCHAIN_NETWORK ?? "localhost",
         registrationStatus: "confirmed",
         updatedAt: FieldValue.serverTimestamp(),
       },
@@ -135,30 +175,38 @@ export async function verifyDocument(
   document: Buffer,
   requestedVersion?: number
 ) {
-  if (!loanId.trim()) {
-    throw new Error("Loan ID cannot be empty.");
-  }
+  validateLoanId(loanId);
+  validateDocumentType(documentType);
 
   if (
     requestedVersion !== undefined &&
-    (!Number.isSafeInteger(requestedVersion) || requestedVersion < 1)
+    (!Number.isSafeInteger(requestedVersion) ||
+      requestedVersion < 1)
   ) {
-    throw new Error("Document version must be a positive integer.");
+    throw new Error(
+      "Document version must be a positive integer."
+    );
   }
 
   const submittedHash = calculateDocumentHash(document);
   const blockchainLoanId = ethers.id(loanId);
   const typeNumber = documentTypeMap[documentType];
 
-  const latestVersionRaw = await loanRegistry.getLatestDocumentVersion(
-    blockchainLoanId,
-    typeNumber
-  );
+  const latestVersionRaw =
+    await loanRegistry.getLatestDocumentVersion(
+      blockchainLoanId,
+      typeNumber
+    );
 
   const latestVersion = Number(latestVersionRaw);
 
-  if (!Number.isSafeInteger(latestVersion) || latestVersion < 1) {
-    throw new Error("No registered document versions were found.");
+  if (
+    !Number.isSafeInteger(latestVersion) ||
+    latestVersion < 1
+  ) {
+    throw new Error(
+      "No registered document versions were found."
+    );
   }
 
   const version = requestedVersion ?? latestVersion;
@@ -169,14 +217,16 @@ export async function verifyDocument(
     );
   }
 
-  const registeredHash = await loanRegistry.getDocumentHashVersion(
-    blockchainLoanId,
-    typeNumber,
-    version
-  );
+  const registeredHash =
+    await loanRegistry.getDocumentHashVersion(
+      blockchainLoanId,
+      typeNumber,
+      version
+    );
 
   const isValid =
-    submittedHash.toLowerCase() === registeredHash.toLowerCase();
+    submittedHash.toLowerCase() ===
+    registeredHash.toLowerCase();
 
   const auditRef = db
     .collection("loans")
@@ -196,6 +246,7 @@ export async function verifyDocument(
     );
   }
 
+  // Record every verification attempt.
   const verificationRef = await versionRef
     .collection("verificationHistory")
     .add({
@@ -221,12 +272,10 @@ export async function verifyDocument(
 
 /**
  * Retrieves all document versions and their verification histories.
- * Also includes legacy verification records created before versioning.
+ * Also supports legacy verification records.
  */
 export async function getLoanAuditHistory(loanId: string) {
-  if (!loanId.trim()) {
-    throw new Error("Loan ID cannot be empty.");
-  }
+  validateLoanId(loanId);
 
   const auditSnapshot = await db
     .collection("loans")
@@ -239,7 +288,6 @@ export async function getLoanAuditHistory(loanId: string) {
   for (const auditDoc of auditSnapshot.docs) {
     const auditData = auditDoc.data();
 
-    // Read version-specific records.
     const versionsSnapshot = await auditDoc.ref
       .collection("versions")
       .orderBy("version", "asc")
@@ -255,10 +303,12 @@ export async function getLoanAuditHistory(loanId: string) {
         .orderBy("verifiedAt", "desc")
         .get();
 
-      const verifications = verificationSnapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
+      const verifications = verificationSnapshot.docs.map(
+        (doc) => ({
+          id: doc.id,
+          ...doc.data(),
+        })
+      );
 
       versions.push({
         ...versionData,
@@ -266,16 +316,16 @@ export async function getLoanAuditHistory(loanId: string) {
       });
     }
 
-    // Read old verification records for backward compatibility.
     const legacyVerificationSnapshot = await auditDoc.ref
       .collection("verificationHistory")
       .orderBy("verifiedAt", "desc")
       .get();
 
-    const legacyVerifications = legacyVerificationSnapshot.docs.map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
+    const legacyVerifications =
+      legacyVerificationSnapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }));
 
     auditHistory.push({
       documentType: auditDoc.id,
