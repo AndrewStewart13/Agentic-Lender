@@ -43,13 +43,19 @@ interface AuditEventInput {
 async function recordAuditEvent(event: AuditEventInput) {
   const loanRef = db.collection("loans").doc(event.loanId);
 
-  await loanRef.collection("auditEvents").add({
+  const result = await loanRef.collection("auditEvents").add({
     eventType: event.eventType,
     loanId: event.loanId,
     actorUid: event.actorUid,
     timestamp: FieldValue.serverTimestamp(),
     metadata: event.metadata ?? {}
   });
+
+  console.log(
+    `[AUDIT] Successfully wrote ${event.eventType}: ${result.id}`
+  );
+
+  return result.id;
 }
 
 // --------------------------------------------------
@@ -90,6 +96,10 @@ export async function createIntegratedLoan(
     throw new Error("Loan term must be between 1 and 600 months.");
   }
 
+  if (!["Mortgage", "HELOC"].includes(loan.loanType)) {
+    throw new Error("Invalid loan type.");
+  }
+
   const loanRef = db.collection("loans").doc(loan.loanId);
 
   // 2. Create the loan and its first audit event atomically.
@@ -110,7 +120,7 @@ export async function createIntegratedLoan(
 
       blockchain: {
         status: "not_submitted",
-        network: "localhost",
+        network: process.env.BLOCKCHAIN_NETWORK ?? "localhost",
         transactionHash: null,
         blockNumber: null
       },
@@ -135,8 +145,8 @@ export async function createIntegratedLoan(
   });
 
   console.log(
-  `[AUDIT] LOAN_CREATED event written for ${loan.loanId}`
-);
+    `[AUDIT] LOAN_CREATED event written for ${loan.loanId}`
+  );
 
   // 3. Prepare blockchain identifiers.
 
@@ -148,12 +158,12 @@ export async function createIntegratedLoan(
 
   const registry = loanRegistry as any;
 
-  let transaction: any;
+  let blockchainTransaction: any;
 
   // 4. Submit the loan to the blockchain.
 
   try {
-    transaction = await registry.createLoanNote(
+    blockchainTransaction = await registry.createLoanNote(
       loanIdHash,
       borrowerIdHash,
       loanTypeValue,
@@ -172,30 +182,20 @@ export async function createIntegratedLoan(
       updatedAt: FieldValue.serverTimestamp()
     });
 
-    async function recordAuditEvent(event: AuditEventInput) {
-      const loanRef = db.collection("loans").doc(event.loanId);
-
-      console.log(
-        `[AUDIT] Writing ${event.eventType} for ${event.loanId}`
-      );
-
-      const result = await loanRef.collection("auditEvents").add({
-        eventType: event.eventType,
-        loanId: event.loanId,
-        actorUid: event.actorUid,
-        timestamp: FieldValue.serverTimestamp(),
-        metadata: event.metadata ?? {}
-      });
-
-      console.log(
-        `[AUDIT] Successfully wrote ${event.eventType}: ${result.id}`
-      );
-    };
+    await recordAuditEvent({
+      eventType: "BLOCKCHAIN_FAILED",
+      loanId: loan.loanId,
+      actorUid: loan.actorUid,
+      metadata: {
+        stage: "submission",
+        error: errorMessage
+      }
+    });
 
     throw error;
   }
 
-  const transactionHash = transaction.hash;
+  const transactionHash = blockchainTransaction.hash;
 
   // 5. Record blockchain submission.
 
@@ -211,7 +211,7 @@ export async function createIntegratedLoan(
     actorUid: loan.actorUid,
     metadata: {
       transactionHash,
-      network: "localhost"
+      network: process.env.BLOCKCHAIN_NETWORK ?? "localhost"
     }
   });
 
@@ -220,7 +220,7 @@ export async function createIntegratedLoan(
   let receipt: any;
 
   try {
-    receipt = await transaction.wait();
+    receipt = await blockchainTransaction.wait();
 
     if (!receipt || receipt.status !== 1) {
       throw new Error("Blockchain transaction was not confirmed.");
@@ -267,9 +267,13 @@ export async function createIntegratedLoan(
     metadata: {
       transactionHash,
       blockNumber: receipt.blockNumber,
-      network: "localhost"
+      network: process.env.BLOCKCHAIN_NETWORK ?? "localhost"
     }
   });
+
+  console.log(
+    `[BLOCKCHAIN] Loan ${loan.loanId} confirmed in block ${receipt.blockNumber}`
+  );
 
   return {
     success: true,
@@ -365,6 +369,10 @@ export async function updateIntegratedLoanStatus(
       blockNumber: receipt.blockNumber
     }
   });
+
+  console.log(
+    `[AUDIT] Loan ${loanId} status changed from ${previousStatus} to ${newStatus}`
+  );
 
   return {
     success: true,
