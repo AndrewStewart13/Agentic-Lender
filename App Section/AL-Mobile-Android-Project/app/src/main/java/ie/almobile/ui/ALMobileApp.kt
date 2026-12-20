@@ -292,9 +292,11 @@ fun ALMobileApp() {
                                 lastName = it
                             }
 
-                            Field("Date of birth (YYYY-MM-DD)", dateOfBirth) {
-                                dateOfBirth = it
-                            }
+                            Field(
+                                label = "Date of birth (DD-MM-YYYY)",
+                                value = dateOfBirth,
+                                onValue = { dateOfBirth = it }
+                            )
 
                             HorizontalDivider()
 
