@@ -1,4 +1,3 @@
-
 package ie.almobile.ui
 
 import androidx.compose.foundation.layout.*
@@ -36,6 +35,38 @@ private enum class Screen {
     STATUS
 }
 
+/**
+ * The 26 counties of the Republic of Ireland.
+ */
+private val irishCounties = listOf(
+    "Carlow",
+    "Cavan",
+    "Clare",
+    "Cork",
+    "Donegal",
+    "Dublin",
+    "Galway",
+    "Kerry",
+    "Kildare",
+    "Kilkenny",
+    "Laois",
+    "Leitrim",
+    "Limerick",
+    "Longford",
+    "Louth",
+    "Mayo",
+    "Meath",
+    "Monaghan",
+    "Offaly",
+    "Roscommon",
+    "Sligo",
+    "Tipperary",
+    "Waterford",
+    "Westmeath",
+    "Wexford",
+    "Wicklow"
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ALMobileApp() {
@@ -50,8 +81,8 @@ fun ALMobileApp() {
     var price by rememberSaveable { mutableStateOf("350000") }
     var term by rememberSaveable { mutableStateOf("30") }
 
-    // APR is fixed for the application screen.
-    // Replace this temporary value with the server-configured APR.
+    // Temporary fixed APR for the application screen.
+    // Replace this with the server-configured APR.
     val fixedAprPercent = 4.0
 
     var aprPercent by rememberSaveable { mutableStateOf(4.0) }
@@ -815,9 +846,13 @@ fun ALMobileApp() {
                         style = MaterialTheme.typography.headlineSmall
                     )
 
-                    Field("County / location", county) {
-                        county = it
-                    }
+                    // Searchable county dropdown
+                    CountyDropdown(
+                        value = county,
+                        onValueChange = {
+                            county = it
+                        }
+                    )
 
                     Field("Floor area (m²)", area) {
                         area = it
@@ -837,9 +872,14 @@ fun ALMobileApp() {
 
                     Button(
                         onClick = {
-                            notice =
-                                "Valuation API is not configured. Configure your valuation endpoint."
-                            valuation = null
+
+                            if (county !in irishCounties) {
+                                notice = "Please select a county from the dropdown."
+                            } else {
+                                notice =
+                                    "Valuation API is not configured. Configure your valuation endpoint."
+                                valuation = null
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -925,9 +965,13 @@ fun ALMobileApp() {
                                 style = MaterialTheme.typography.titleMedium
                             )
 
-                            Field("County / location", county) {
-                                county = it
-                            }
+                            // Same searchable county dropdown
+                            CountyDropdown(
+                                value = county,
+                                onValueChange = {
+                                    county = it
+                                }
+                            )
 
                             Field("Floor area (m²)", area) {
                                 area = it
@@ -1099,8 +1143,8 @@ fun ALMobileApp() {
                                             termYears !in 1..50 ->
                                         notice = "Mortgage term must be between 1 and 50 years."
 
-                                    county.isBlank() ->
-                                        notice = "Enter the property county."
+                                    county !in irishCounties ->
+                                        notice = "Please select a valid county from the dropdown."
 
                                     areaValue == null ||
                                             areaValue <= 0.0 ->
@@ -1130,7 +1174,6 @@ fun ALMobileApp() {
                                         scope.launchSafe(
                                             {
 
-
                                                 repo.saveApplication(
                                                     LoanApplication(
                                                         annualGrossIncome = annualIncome,
@@ -1146,7 +1189,6 @@ fun ALMobileApp() {
                                                         aprPercent = fixedAprPercent
                                                     )
                                                 )
-
                                             },
                                             { error ->
 
@@ -1460,6 +1502,109 @@ fun ALMobileApp() {
                     ) {
                         Text("View application details")
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Searchable county dropdown.
+ *
+ * Typing "C" displays counties beginning with C.
+ * Typing "Co" narrows the results to counties beginning with Co.
+ * Selecting a result fills the field with the full county name.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CountyDropdown(
+    value: String,
+    onValueChange: (String) -> Unit
+) {
+
+    var expanded by remember {
+        mutableStateOf(false)
+    }
+
+    val filteredCounties = remember(value) {
+        if (value.isBlank()) {
+            irishCounties
+        } else {
+            irishCounties.filter {
+                it.startsWith(
+                    value.trim(),
+                    ignoreCase = true
+                )
+            }
+        }
+    }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = {
+            expanded = !expanded
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+
+        OutlinedTextField(
+            value = value,
+            onValueChange = {
+                onValueChange(it)
+                expanded = true
+            },
+            label = {
+                Text("County")
+            },
+            placeholder = {
+                Text("Type or select a county")
+            },
+            singleLine = true,
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(
+                    expanded = expanded
+                )
+            },
+            supportingText = {
+                Text("Type a letter to filter the county list.")
+            },
+            modifier = Modifier
+                .menuAnchor()
+                .fillMaxWidth()
+        )
+
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = {
+                expanded = false
+            }
+        ) {
+
+            if (filteredCounties.isEmpty()) {
+
+                DropdownMenuItem(
+                    text = {
+                        Text("No matching counties")
+                    },
+                    onClick = {
+                        expanded = false
+                    },
+                    enabled = false
+                )
+
+            } else {
+
+                filteredCounties.forEach { countyName ->
+
+                    DropdownMenuItem(
+                        text = {
+                            Text(countyName)
+                        },
+                        onClick = {
+                            onValueChange(countyName)
+                            expanded = false
+                        }
+                    )
                 }
             }
         }
