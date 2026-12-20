@@ -11,6 +11,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
+import java.math.BigDecimal
+import java.math.RoundingMode
+
 class FirebaseRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
@@ -398,6 +401,75 @@ class FirebaseRepository(
         return applicationId
     }
 
+
+
+    suspend fun submitLoanApplication(
+        app: LoanApplication
+    ): String {
+
+        val uid = currentUid()
+            ?: error("Please sign in first.")
+
+        require(app.propertyPrice > app.deposit) {
+            "Property price must be greater than the deposit."
+        }
+
+        require(app.requestedTermYears in 1..50) {
+            "Mortgage term must be between 1 and 50 years."
+        }
+
+        // Calculate the loan principal in cents.
+        val principalCents = BigDecimal.valueOf(app.propertyPrice)
+            .subtract(BigDecimal.valueOf(app.deposit))
+            .setScale(2, RoundingMode.HALF_UP)
+            .movePointRight(2)
+            .toBigIntegerExact()
+            .toString()
+
+        // Convert APR percentage into basis points.
+        // Example: 4.0% becomes 400 basis points.
+        val aprBps = BigDecimal.valueOf(app.aprPercent)
+            .movePointRight(2)
+            .intValueExact()
+
+        val loanId = UUID.randomUUID().toString()
+
+        val requestBody = JSONObject().apply {
+            put("loanId", loanId)
+            put("borrowerUid", uid)
+            put("loanType", "Mortgage")
+            put("principalAmount", principalCents)
+            put("aprBps", aprBps)
+            put("termMonths", app.requestedTermYears * 12)
+        }
+
+        val token = getFirebaseIdToken()
+
+        val response = postJson(
+            "$API_BASE_URL/api/loans",
+            requestBody,
+            token
+        )
+
+        if (!response.optBoolean("success", false)) {
+            error(
+                response.optString(
+                    "message",
+                    "Could not submit your mortgage application."
+                )
+            )
+        }
+
+        val returnedLoanId = response.optString("loanId")
+
+        if (returnedLoanId.isBlank() || returnedLoanId == "null") {
+            error("The server did not return a valid loan ID.")
+        }
+
+        return returnedLoanId
+    }
+
+
     // ---------------------------------------------------------
     // RETRIEVE APPLICATIONS
     // ---------------------------------------------------------
@@ -629,36 +701,64 @@ class FirebaseRepository(
             .await()
     }
 
+
     // ---------------------------------------------------------
-    // MESSAGING
+    // MESSAGING - AL-CORE BACKEND
     // ---------------------------------------------------------
 
-    suspend fun sendMessage(
-        applicationId: String,
+    suspend fun getLoanMessages(
+        loanId: String
+    ): List<LoanMessage> {
+
+        require(loanId.isNotBlank()) {
+            "Loan ID is required."
+        }
+
+        val token = getFirebaseIdToken()
+
+        val response = MessagingApi.create().getMessages(
+            loanId = loanId,
+            authorization = "Bearer $token"
+        )
+
+        if (!response.success) {
+            error("Could not retrieve messages.")
+        }
+
+        return response.messages
+    }
+
+    suspend fun sendLoanMessage(
+        loanId: String,
         body: String
-    ) {
+    ): String {
 
-        val uid = currentUid()
-            ?: error("Please sign in first.")
-
-        require(applicationId.isNotBlank()) {
-            "Application ID is required."
+        require(loanId.isNotBlank()) {
+            "Loan ID is required."
         }
 
         require(body.isNotBlank() && body.length <= 2000) {
             "Message must contain between 1 and 2000 characters."
         }
 
-        db.collection("messages")
-            .document(applicationId)
-            .collection("items")
-            .add(
-                mapOf(
-                    "senderUid" to uid,
-                    "body" to body.trim(),
-                    "sentAtEpochMs" to System.currentTimeMillis()
-                )
-            )
-            .await()
+        val token = getFirebaseIdToken()
+
+        val response = MessagingApi.create().sendMessage(
+            loanId = loanId,
+            request = SendMessageRequest(
+                message = body.trim()
+            ),
+            authorization = "Bearer $token"
+        )
+
+        if (!response.success) {
+            error(response.message)
+        }
+
+        return response.messageId
+            ?: error("The server did not return a message ID.")
     }
+
+
+
 }

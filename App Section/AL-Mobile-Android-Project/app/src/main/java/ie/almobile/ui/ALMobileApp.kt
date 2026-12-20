@@ -1869,7 +1869,7 @@ fun ALMobileApp(
 
                                         try {
 
-                                            repo.sendMessage(
+                                            repo.sendLoanMessage(
                                                 savedApplicationId,
                                                 chat.trim()
                                             )

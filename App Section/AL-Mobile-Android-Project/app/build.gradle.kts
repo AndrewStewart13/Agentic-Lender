@@ -25,6 +25,12 @@ android {
 
         buildConfigField(
             "String",
+            "AL_CORE_API_BASE_URL",
+            "\"http://10.0.2.2:3000/\""
+        )
+
+        buildConfigField(
+            "String",
             "STRIPE_PUBLISHABLE_KEY",
             "\"pk_test_51UnfIn7VGQHMVbWC4QNlm4O0XkeMeG9fQlgEMxSbitM1AgexGxier0wKy46TSeyCcWqzfv1lCDYNhMiURYuVKT5J001kC9yjDn\""
         )
