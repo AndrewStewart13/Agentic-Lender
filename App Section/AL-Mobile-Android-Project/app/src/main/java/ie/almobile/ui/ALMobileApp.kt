@@ -52,6 +52,7 @@ fun ALMobileApp() {
 
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
 
     var firstName by remember { mutableStateOf("") }
     var lastName by remember { mutableStateOf("") }
@@ -313,6 +314,12 @@ fun ALMobileApp() {
                                 password = it
                             }
 
+                            Field(
+                                label = "Confirm password",
+                                value = confirmPassword,
+                                onValue = { confirmPassword = it }
+                            )
+
                             Text(
                                 "Your details will be used to create your borrower profile.",
                                 style = MaterialTheme.typography.bodySmall
@@ -339,6 +346,9 @@ fun ALMobileApp() {
 
                                         password.length < 10 ->
                                             notice = "Your password must be at least 10 characters."
+
+                                        password != confirmPassword ->
+                                            notice = "The passwords do not match."
 
                                         isRegistering -> Unit
 
