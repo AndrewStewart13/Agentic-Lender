@@ -37,6 +37,7 @@ import com.stripe.android.paymentsheet.PaymentSheet
 
 import androidx.compose.runtime.LaunchedEffect
 
+import androidx.compose.ui.Alignment
 
 // =============================================================
 // SCREENS
@@ -1921,27 +1922,96 @@ fun ALMobileApp(
                 Screen.PAYMENTS -> {
 
                     Text(
-                        "Payments",
+                        "Payment Services",
                         style = MaterialTheme.typography.headlineSmall
                     )
 
                     Text(
-                        "Choose the service you want to pay for."
+                        "Choose the additional service you would like " +
+                                "for your mortgage application. Each service " +
+                                "has a separate purpose and can be purchased individually."
                     )
 
-                    Card {
+                    // -----------------------------------------
+                    // FAST-TRACK APPRAISAL
+                    // -----------------------------------------
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
+                    ) {
 
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
 
+                            Icon(
+                                Icons.Default.Home,
+                                contentDescription = "Property appraisal",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(32.dp)
+                            )
+
                             Text(
-                                "Fast-track appraisal",
+                                "Fast-track Property Appraisal",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+
+                            Text(
+                                "€49.00",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+
+                            Text(
+                                "What does this do?",
                                 style = MaterialTheme.typography.titleMedium
                             )
 
-                            Text("€49.00")
+                            Text(
+                                "Request priority processing of your property's " +
+                                        "appraisal as part of your mortgage application."
+                            )
+
+                            HorizontalDivider()
+
+                            Text(
+                                "Benefits",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Priority handling of the property appraisal request.")
+                            }
+
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Helps progress the property valuation stage.")
+                            }
+
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Separate from application document verification.")
+                            }
 
                             Button(
                                 onClick = {
@@ -1950,24 +2020,97 @@ fun ALMobileApp(
                                 enabled = !isCreatingPayment,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Pay €49.00")
+                                Icon(
+                                    Icons.Default.Payment,
+                                    contentDescription = null
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Pay €49.00 - Fast-track Appraisal")
                             }
                         }
                     }
 
-                    Card {
+                    // -----------------------------------------
+                    // APPLICATION VERIFICATION
+                    // -----------------------------------------
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
+                    ) {
 
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
 
+                            Icon(
+                                Icons.Default.VerifiedUser,
+                                contentDescription = "Application verification",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(32.dp)
+                            )
+
                             Text(
-                                "Application verification",
+                                "Application Verification",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+
+                            Text(
+                                "€29.00",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+
+                            Text(
+                                "What does this do?",
                                 style = MaterialTheme.typography.titleMedium
                             )
 
-                            Text("€29.00")
+                            Text(
+                                "Request priority processing of the verification " +
+                                        "of your mortgage application information and " +
+                                        "supporting documentation."
+                            )
+
+                            HorizontalDivider()
+
+                            Text(
+                                "Benefits",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Priority handling of application verification.")
+                            }
+
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Supports the checking of submitted information.")
+                            }
+
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Separate from the property's appraisal process.")
+                            }
 
                             Button(
                                 onClick = {
@@ -1976,23 +2119,65 @@ fun ALMobileApp(
                                 enabled = !isCreatingPayment,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Pay €29.00")
+                                Icon(
+                                    Icons.Default.Payment,
+                                    contentDescription = null
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Pay €29.00 - Application Verification")
                             }
+                        }
+                    }
+
+                    // -----------------------------------------
+                    // PAYMENT INFORMATION
+                    // -----------------------------------------
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+
+                            Text(
+                                "Can I purchase both services?",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+
+                            Text(
+                                "Yes. These are two separate optional services. " +
+                                        "You can purchase the appraisal service, the " +
+                                        "verification service, or both depending on your needs."
+                            )
+
+                            Text(
+                                "Purchasing either service does not guarantee " +
+                                        "mortgage approval, a successful valuation, or " +
+                                        "a particular processing time."
+                            )
+
+                            Text(
+                                "Your payments are processed securely through Stripe. " +
+                                        "Payment confirmation is handled by the AL-Core server.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
                     }
 
                     if (isCreatingPayment) {
 
                         CircularProgressIndicator()
+
                         Text("Preparing secure checkout...")
                     }
-
-                    Text(
-                        "Payments are processed securely through Stripe. " +
-                                "Your payment status is confirmed by the AL-Core server.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
+
 
                 // =============================================
                 // SUPPORT
