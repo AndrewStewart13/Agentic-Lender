@@ -1,14 +1,17 @@
+
 package ie.almobile.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import ie.almobile.data.AffordabilityInput
 import ie.almobile.data.LoanApplication
@@ -20,6 +23,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 private enum class Screen {
     HOME,
@@ -35,36 +39,34 @@ private enum class Screen {
     STATUS
 }
 
-/**
- * The 26 counties of the Republic of Ireland.
- */
+/** The 26 counties of the Republic of Ireland. */
 private val irishCounties = listOf(
-    "Carlow",
-    "Cavan",
-    "Clare",
-    "Cork",
-    "Donegal",
-    "Dublin",
-    "Galway",
-    "Kerry",
-    "Kildare",
-    "Kilkenny",
-    "Laois",
-    "Leitrim",
-    "Limerick",
-    "Longford",
-    "Louth",
-    "Mayo",
-    "Meath",
-    "Monaghan",
-    "Offaly",
-    "Roscommon",
-    "Sligo",
-    "Tipperary",
-    "Waterford",
-    "Westmeath",
-    "Wexford",
-    "Wicklow"
+    "Carlow", "Cavan", "Clare", "Cork", "Donegal", "Dublin",
+    "Galway", "Kerry", "Kildare", "Kilkenny", "Laois",
+    "Leitrim", "Limerick", "Longford", "Louth", "Mayo",
+    "Meath", "Monaghan", "Offaly", "Roscommon", "Sligo",
+    "Tipperary", "Waterford", "Westmeath", "Wexford", "Wicklow"
+)
+
+/** Property types available for selection. */
+private val propertyTypes = listOf(
+    "Detached house",
+    "Semi-detached house",
+    "Terraced house",
+    "Apartment",
+    "Duplex",
+    "Bungalow",
+    "Cottage"
+)
+
+/** BER ratings available for selection. */
+private val berRatings = listOf(
+    "A1", "A2", "A3",
+    "B1", "B2", "B3",
+    "C1", "C2", "C3",
+    "D1", "D2",
+    "E1", "E2",
+    "F", "G"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,29 +77,27 @@ fun ALMobileApp() {
     var notice by rememberSaveable { mutableStateOf("") }
 
     // Financial details
-    var income by rememberSaveable { mutableStateOf("80000") }
-    var debts by rememberSaveable { mutableStateOf("12000") }
-    var deposit by rememberSaveable { mutableStateOf("40000") }
-    var price by rememberSaveable { mutableStateOf("350000") }
-    var term by rememberSaveable { mutableStateOf("30") }
+    var income by rememberSaveable { mutableStateOf("") }
+    var debts by rememberSaveable { mutableStateOf("") }
+    var deposit by rememberSaveable { mutableStateOf("") }
+    var price by rememberSaveable { mutableStateOf("") }
+    var term by rememberSaveable { mutableStateOf("") }
 
     // Temporary fixed APR for the application screen.
     // Replace this with the server-configured APR.
     val fixedAprPercent = 4.0
 
     var aprPercent by rememberSaveable { mutableStateOf(4.0) }
-    var aprDropdownExpanded by remember {
-        mutableStateOf(false)
-    }
+    var aprDropdownExpanded by remember { mutableStateOf(false) }
 
     val aprOptions = AffordabilityCalculator.aprOptions
 
     // Property details
-    var county by rememberSaveable { mutableStateOf("Cork") }
-    var area by rememberSaveable { mutableStateOf("100") }
-    var bedrooms by rememberSaveable { mutableStateOf("3") }
-    var propertyType by rememberSaveable { mutableStateOf("House") }
-    var ber by rememberSaveable { mutableStateOf("B2") }
+    var county by rememberSaveable { mutableStateOf("") }
+    var area by rememberSaveable { mutableStateOf("") }
+    var bedrooms by rememberSaveable { mutableStateOf("") }
+    var propertyType by rememberSaveable { mutableStateOf("") }
+    var ber by rememberSaveable { mutableStateOf("") }
 
     // Authentication
     var email by rememberSaveable { mutableStateOf("") }
@@ -108,16 +108,14 @@ fun ALMobileApp() {
     var lastName by rememberSaveable { mutableStateOf("") }
     var dateOfBirth by rememberSaveable { mutableStateOf("") }
 
-    var isRegistering by rememberSaveable {
-        mutableStateOf(false)
-    }
+    var isRegistering by rememberSaveable { mutableStateOf(false) }
 
     // Application state
-    var isSavingApplication by rememberSaveable {
-        mutableStateOf(false)
-    }
+    var isSavingApplication by rememberSaveable { mutableStateOf(false) }
+    var applicationSaved by rememberSaveable { mutableStateOf(false) }
 
-    var applicationSaved by rememberSaveable {
+    // Estimated payments visibility
+    var showMortgageEstimate by rememberSaveable {
         mutableStateOf(false)
     }
 
@@ -136,9 +134,7 @@ fun ALMobileApp() {
     }
 
     val currency = remember {
-        NumberFormat.getCurrencyInstance(
-            Locale.forLanguageTag("en-IE")
-        )
+        NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IE"))
     }
 
     val repo = remember {
@@ -172,10 +168,7 @@ fun ALMobileApp() {
                                 screen = Screen.HOME
                             }
                         ) {
-                            Icon(
-                                Icons.Default.Logout,
-                                contentDescription = "Sign out"
-                            )
+                            Icon(Icons.Default.Logout, contentDescription = "Sign out")
                         }
                     }
                 }
@@ -183,40 +176,31 @@ fun ALMobileApp() {
         },
         bottomBar = {
             NavigationBar {
-
                 NavigationBarItem(
                     selected = screen == Screen.HOME,
                     onClick = { screen = Screen.HOME },
-                    icon = {
-                        Icon(Icons.Default.Dashboard, null)
-                    },
+                    icon = { Icon(Icons.Default.Dashboard, null) },
                     label = { Text("Home") }
                 )
 
                 NavigationBarItem(
                     selected = screen == Screen.AFFORDABILITY,
                     onClick = { screen = Screen.AFFORDABILITY },
-                    icon = {
-                        Icon(Icons.Default.Calculate, null)
-                    },
+                    icon = { Icon(Icons.Default.Calculate, null) },
                     label = { Text("Afford") }
                 )
 
                 NavigationBarItem(
                     selected = screen == Screen.PROPERTY,
                     onClick = { screen = Screen.PROPERTY },
-                    icon = {
-                        Icon(Icons.Default.House, null)
-                    },
+                    icon = { Icon(Icons.Default.House, null) },
                     label = { Text("Property") }
                 )
 
                 NavigationBarItem(
                     selected = screen == Screen.STATUS,
                     onClick = { screen = Screen.STATUS },
-                    icon = {
-                        Icon(Icons.Default.Timeline, null)
-                    },
+                    icon = { Icon(Icons.Default.Timeline, null) },
                     label = { Text("Status") }
                 )
             }
@@ -236,9 +220,7 @@ fun ALMobileApp() {
                 AssistChip(
                     onClick = { notice = "" },
                     label = { Text(notice) },
-                    leadingIcon = {
-                        Icon(Icons.Default.Info, null)
-                    }
+                    leadingIcon = { Icon(Icons.Default.Info, null) }
                 )
             }
 
@@ -264,83 +246,62 @@ fun ALMobileApp() {
                         ) {
 
                             Text(
-                                if (signedIn) {
-                                    "Signed in"
-                                } else {
-                                    "Sign in to save your application"
-                                },
+                                if (signedIn) "Signed in"
+                                else "Sign in to save your application",
                                 style = MaterialTheme.typography.titleMedium
                             )
 
                             Button(
-                                onClick = {
-                                    screen = Screen.AUTH
-                                },
+                                onClick = { screen = Screen.AUTH },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    if (signedIn) "Account" else "Register / Login"
-                                )
+                                Text(if (signedIn) "Account" else "Register / Login")
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    screen = Screen.AFFORDABILITY
-                                },
+                                onClick = { screen = Screen.AFFORDABILITY },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Calculate affordability")
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    screen = Screen.PROPERTY
-                                },
+                                onClick = { screen = Screen.PROPERTY },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Fair-Price Property Checker")
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    screen = Screen.APPLY
-                                },
+                                onClick = { screen = Screen.APPLY },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Start loan application")
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    screen = Screen.MESSAGES
-                                },
+                                onClick = { screen = Screen.MESSAGES },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Broker / Officer messages")
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    screen = Screen.PAYMENTS
-                                },
+                                onClick = { screen = Screen.PAYMENTS },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Payments (sandbox)")
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    screen = Screen.SUPPORT
-                                },
+                                onClick = { screen = Screen.SUPPORT },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Support")
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    screen = Screen.REVIEW
-                                },
+                                onClick = { screen = Screen.REVIEW },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Rate AL-Mobile")
@@ -358,24 +319,25 @@ fun ALMobileApp() {
                 // AUTHENTICATION
                 Screen.AUTH -> {
 
-                    Text(
-                        "Secure account",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-
+                    Text("Secure account", style = MaterialTheme.typography.headlineSmall)
                     Text("Log in to access your AL-Mobile account.")
 
-                    Field("Email", email) {
-                        email = it
-                    }
+                    Field(
+                        label = "Email",
+                        value = email,
+                        example = "e.g. name@example.com",
+                        onValue = { email = it }
+                    )
 
-                    Field("Password (10+ characters)", password) {
-                        password = it
-                    }
+                    Field(
+                        label = "Password (10+ characters)",
+                        value = password,
+                        example = "Enter your password",
+                        onValue = { password = it }
+                    )
 
                     Button(
                         onClick = {
-
                             when {
                                 email.isBlank() ->
                                     notice = "Enter your email address."
@@ -385,12 +347,7 @@ fun ALMobileApp() {
 
                                 else -> {
                                     scope.launchSafe(
-                                        {
-                                            repo.login(
-                                                email.trim(),
-                                                password
-                                            )
-                                        },
+                                        { repo.login(email.trim(), password) },
                                         {
                                             signedIn = repo.currentUid() != null
                                             password = ""
@@ -430,14 +387,8 @@ fun ALMobileApp() {
                 // REGISTRATION
                 Screen.REGISTER -> {
 
-                    Text(
-                        "Create your account",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-
-                    Text(
-                        "Enter your details to register as an AL-Mobile borrower."
-                    )
+                    Text("Create your account", style = MaterialTheme.typography.headlineSmall)
+                    Text("Enter your details to register as an AL-Mobile borrower.")
 
                     Card {
                         Column(
@@ -445,42 +396,49 @@ fun ALMobileApp() {
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
 
-                            Text(
-                                "Personal details",
-                                style = MaterialTheme.typography.titleMedium
-                            )
+                            Text("Personal details", style = MaterialTheme.typography.titleMedium)
 
-                            Field("First name", firstName) {
+                            Field("First name", firstName, example = "e.g. John") {
                                 firstName = it
                             }
 
-                            Field("Last name", lastName) {
+                            Field("Last name", lastName, example = "e.g. Murphy") {
                                 lastName = it
                             }
 
                             Field(
                                 "Date of birth (DD-MM-YYYY)",
-                                dateOfBirth
+                                dateOfBirth,
+                                example = "e.g. 15-06-1995"
                             ) {
                                 dateOfBirth = it
                             }
 
                             HorizontalDivider()
 
-                            Text(
-                                "Login details",
-                                style = MaterialTheme.typography.titleMedium
-                            )
+                            Text("Login details", style = MaterialTheme.typography.titleMedium)
 
-                            Field("Email address", email) {
+                            Field(
+                                "Email address",
+                                email,
+                                example = "e.g. name@example.com"
+                            ) {
                                 email = it
                             }
 
-                            Field("Password (10+ characters)", password) {
+                            Field(
+                                "Password (10+ characters)",
+                                password,
+                                example = "Enter your password"
+                            ) {
                                 password = it
                             }
 
-                            Field("Confirm password", confirmPassword) {
+                            Field(
+                                "Confirm password",
+                                confirmPassword,
+                                example = "Re-enter your password"
+                            ) {
                                 confirmPassword = it
                             }
 
@@ -497,16 +455,11 @@ fun ALMobileApp() {
                                         .withResolverStyle(ResolverStyle.STRICT)
 
                                     val dobForApi = runCatching {
-                                        LocalDate.parse(
-                                            dateOfBirth.trim(),
-                                            formatter
-                                        ).format(
-                                            DateTimeFormatter.ISO_LOCAL_DATE
-                                        )
+                                        LocalDate.parse(dateOfBirth.trim(), formatter)
+                                            .format(DateTimeFormatter.ISO_LOCAL_DATE)
                                     }.getOrNull()
 
                                     when {
-
                                         firstName.isBlank() ->
                                             notice = "Enter your first name."
 
@@ -528,13 +481,11 @@ fun ALMobileApp() {
                                         isRegistering -> Unit
 
                                         else -> {
-
                                             isRegistering = true
                                             notice = ""
 
                                             scope.launchSafe(
                                                 {
-
                                                     val enteredEmail = email.trim()
 
                                                     if (
@@ -548,10 +499,7 @@ fun ALMobileApp() {
                                                     }
 
                                                     if (repo.currentUid() == null) {
-                                                        repo.register(
-                                                            enteredEmail,
-                                                            password
-                                                        )
+                                                        repo.register(enteredEmail, password)
                                                     }
 
                                                     repo.registerBorrowerProfile(
@@ -561,22 +509,15 @@ fun ALMobileApp() {
                                                     )
                                                 },
                                                 { message ->
-
                                                     isRegistering = false
 
                                                     if (message.isBlank()) {
-
-                                                        signedIn =
-                                                            repo.currentUid() != null
-
+                                                        signedIn = repo.currentUid() != null
                                                         password = ""
                                                         confirmPassword = ""
-
                                                         notice =
                                                             "Your borrower account has been created successfully."
-
                                                         screen = Screen.HOME
-
                                                     } else {
                                                         notice = message
                                                     }
@@ -588,18 +529,13 @@ fun ALMobileApp() {
                                 enabled = !isRegistering,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-
                                 if (isRegistering) {
-
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(20.dp),
                                         strokeWidth = 2.dp
                                     )
-
                                     Spacer(Modifier.width(8.dp))
-
                                     Text("Creating account...")
-
                                 } else {
                                     Text("Create borrower account")
                                 }
@@ -629,27 +565,29 @@ fun ALMobileApp() {
                         style = MaterialTheme.typography.headlineSmall
                     )
 
-                    Text(
-                        "Enter your financial details and choose an estimated APR."
-                    )
+                    Text("Enter your financial details and choose an estimated APR.")
 
-                    Field("Household annual gross income (€)", income) {
-                        income = it
-                    }
+                    Field(
+                        "Household annual gross income (€)",
+                        income,
+                        example = "e.g. 80000"
+                    ) { income = it }
 
-                    Field("Annual debt repayments (€)", debts) {
-                        debts = it
-                    }
+                    Field(
+                        "Annual debt repayments (€)",
+                        debts,
+                        example = "e.g. 12000"
+                    ) { debts = it }
 
-                    Field("Deposit (€)", deposit) {
+                    Field("Deposit (€)", deposit, example = "e.g. 40000") {
                         deposit = it
                     }
 
-                    Field("Property price (€)", price) {
+                    Field("Property price (€)", price, example = "e.g. 350000") {
                         price = it
                     }
 
-                    Field("Mortgage term (years)", term) {
+                    Field("Mortgage term (years)", term, example = "e.g. 30") {
                         term = it
                     }
 
@@ -660,12 +598,8 @@ fun ALMobileApp() {
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-
                         OutlinedTextField(
-                            value = "%.1f%%".format(
-                                Locale.UK,
-                                aprPercent
-                            ),
+                            value = "%.1f%%".format(Locale.UK, aprPercent),
                             onValueChange = {},
                             readOnly = true,
                             label = { Text("Estimated APR") },
@@ -674,49 +608,31 @@ fun ALMobileApp() {
                                     expanded = aprDropdownExpanded
                                 )
                             },
-                            modifier = Modifier
-                                .menuAnchor()
-                                .fillMaxWidth()
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
                         )
 
                         ExposedDropdownMenu(
                             expanded = aprDropdownExpanded,
-                            onDismissRequest = {
-                                aprDropdownExpanded = false
-                            }
+                            onDismissRequest = { aprDropdownExpanded = false }
                         ) {
-
                             aprOptions.forEach { apr ->
-
                                 DropdownMenuItem(
                                     text = {
-                                        Text(
-                                            "%.1f%%".format(
-                                                Locale.UK,
-                                                apr
-                                            )
-                                        )
+                                        Text("%.1f%%".format(Locale.UK, apr))
                                     },
                                     onClick = {
-
                                         aprPercent = apr
                                         aprDropdownExpanded = false
 
                                         if (result != null) {
-
                                             runCatching {
                                                 AffordabilityCalculator.calculate(
                                                     AffordabilityInput(
-                                                        annualGrossIncome =
-                                                            income.toDouble(),
-                                                        annualDebtPayments =
-                                                            debts.toDouble(),
-                                                        deposit =
-                                                            deposit.toDouble(),
-                                                        requestedTermYears =
-                                                            term.toInt(),
-                                                        estimatedPropertyPrice =
-                                                            price.toDouble(),
+                                                        annualGrossIncome = income.toDouble(),
+                                                        annualDebtPayments = debts.toDouble(),
+                                                        deposit = deposit.toDouble(),
+                                                        requestedTermYears = term.toInt(),
+                                                        estimatedPropertyPrice = price.toDouble(),
                                                         aprPercent = aprPercent
                                                     )
                                                 )
@@ -724,8 +640,7 @@ fun ALMobileApp() {
                                                 result = it
                                                 notice = ""
                                             }.onFailure {
-                                                notice =
-                                                    it.message ?: "Check your inputs."
+                                                notice = it.message ?: "Check your inputs."
                                             }
                                         }
                                     }
@@ -736,9 +651,7 @@ fun ALMobileApp() {
 
                     Button(
                         onClick = {
-
                             runCatching {
-
                                 val input = AffordabilityInput(
                                     annualGrossIncome = income.toDouble(),
                                     annualDebtPayments = debts.toDouble(),
@@ -751,29 +664,23 @@ fun ALMobileApp() {
                                 require(input.annualGrossIncome > 0) {
                                     "Income must be greater than zero."
                                 }
-
                                 require(input.annualDebtPayments >= 0) {
                                     "Debt repayments cannot be negative."
                                 }
-
                                 require(input.deposit >= 0) {
                                     "Deposit cannot be negative."
                                 }
-
                                 require(input.estimatedPropertyPrice > 0) {
                                     "Property price must be greater than zero."
                                 }
-
                                 require(input.requestedTermYears in 1..50) {
                                     "Mortgage term must be between 1 and 50 years."
                                 }
-
                                 require(input.deposit < input.estimatedPropertyPrice) {
                                     "Deposit must be less than the property price."
                                 }
 
                                 AffordabilityCalculator.calculate(input)
-
                             }.onSuccess {
                                 result = it
                                 notice = ""
@@ -793,39 +700,21 @@ fun ALMobileApp() {
                             style = MaterialTheme.typography.titleLarge
                         )
 
-                        Metric(
-                            "Estimated loan",
-                            currency.format(it.estimatedLoanAmount)
-                        )
-
-                        Metric(
-                            "Selected APR",
-                            "%.1f%%".format(Locale.UK, aprPercent)
-                        )
-
+                        Metric("Estimated loan", currency.format(it.estimatedLoanAmount))
+                        Metric("Selected APR", "%.1f%%".format(Locale.UK, aprPercent))
                         Metric(
                             "Estimated monthly repayment",
                             currency.format(it.estimatedMonthlyRepayment)
                         )
-
-                        Metric(
-                            "Estimated LTV",
-                            "%.1f%%".format(it.ltvPercent)
-                        )
-
-                        Metric(
-                            "Debt-to-income",
-                            "%.1f%%".format(it.dtiPercent)
-                        )
+                        Metric("Estimated LTV", "%.1f%%".format(it.ltvPercent))
+                        Metric("Debt-to-income", "%.1f%%".format(it.dtiPercent))
 
                         it.notes.forEach { note ->
                             Text("• $note")
                         }
 
                         Button(
-                            onClick = {
-                                screen = Screen.APPLY
-                            },
+                            onClick = { screen = Screen.APPLY },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Continue to application")
@@ -846,39 +735,60 @@ fun ALMobileApp() {
                         style = MaterialTheme.typography.headlineSmall
                     )
 
-                    // Searchable county dropdown
                     CountyDropdown(
                         value = county,
-                        onValueChange = {
-                            county = it
-                        }
+                        onValueChange = { county = it }
                     )
 
-                    Field("Floor area (m²)", area) {
+                    Field("Floor area (m²)", area, example = "e.g. 100") {
                         area = it
                     }
 
-                    Field("Bedrooms", bedrooms) {
+                    Field("Bedrooms", bedrooms, example = "e.g. 3") {
                         bedrooms = it
                     }
 
-                    Field("Property type", propertyType) {
-                        propertyType = it
-                    }
+                    SelectionDropdown(
+                        label = "Property type",
+                        value = propertyType,
+                        options = propertyTypes,
+                        example = "Select property type",
+                        onValueChange = { propertyType = it }
+                    )
 
-                    Field("BER rating", ber) {
-                        ber = it
-                    }
+                    SelectionDropdown(
+                        label = "BER rating",
+                        value = ber,
+                        options = berRatings,
+                        example = "Select BER rating",
+                        onValueChange = { ber = it }
+                    )
 
                     Button(
                         onClick = {
+                            when {
+                                county !in irishCounties ->
+                                    notice = "Please select a county from the dropdown."
 
-                            if (county !in irishCounties) {
-                                notice = "Please select a county from the dropdown."
-                            } else {
-                                notice =
-                                    "Valuation API is not configured. Configure your valuation endpoint."
-                                valuation = null
+                                area.toDoubleOrNull() == null ||
+                                        area.toDoubleOrNull()!! <= 0.0 ->
+                                    notice = "Enter a valid floor area."
+
+                                bedrooms.toIntOrNull() == null ||
+                                        bedrooms.toIntOrNull()!! <= 0 ->
+                                    notice = "Enter a valid number of bedrooms."
+
+                                propertyType !in propertyTypes ->
+                                    notice = "Please select a valid property type."
+
+                                ber !in berRatings ->
+                                    notice = "Please select a valid BER rating."
+
+                                else -> {
+                                    notice =
+                                        "Valuation API is not configured. Configure your valuation endpoint."
+                                    valuation = null
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -887,11 +797,7 @@ fun ALMobileApp() {
                     }
 
                     valuation?.let {
-                        Metric(
-                            "Estimated value",
-                            currency.format(it.estimatedValue)
-                        )
-
+                        Metric("Estimated value", currency.format(it.estimatedValue))
                         Text(it.disclaimer)
                     }
 
@@ -919,7 +825,6 @@ fun ALMobileApp() {
                             Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-
                             Text(
                                 "1. Financial details",
                                 style = MaterialTheme.typography.titleMedium
@@ -927,27 +832,25 @@ fun ALMobileApp() {
 
                             Field(
                                 "Household annual gross income (€)",
-                                income
-                            ) {
-                                income = it
-                            }
+                                income,
+                                example = "e.g. 80000"
+                            ) { income = it }
 
                             Field(
                                 "Annual debt repayments (€)",
-                                debts
-                            ) {
-                                debts = it
-                            }
+                                debts,
+                                example = "e.g. 12000"
+                            ) { debts = it }
 
-                            Field("Deposit (€)", deposit) {
+                            Field("Deposit (€)", deposit, example = "e.g. 40000") {
                                 deposit = it
                             }
 
-                            Field("Property price (€)", price) {
+                            Field("Property price (€)", price, example = "e.g. 350000") {
                                 price = it
                             }
 
-                            Field("Mortgage term (years)", term) {
+                            Field("Mortgage term (years)", term, example = "e.g. 30") {
                                 term = it
                             }
                         }
@@ -959,35 +862,39 @@ fun ALMobileApp() {
                             Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-
                             Text(
                                 "2. Property details",
                                 style = MaterialTheme.typography.titleMedium
                             )
 
-                            // Same searchable county dropdown
                             CountyDropdown(
                                 value = county,
-                                onValueChange = {
-                                    county = it
-                                }
+                                onValueChange = { county = it }
                             )
 
-                            Field("Floor area (m²)", area) {
+                            Field("Floor area (m²)", area, example = "e.g. 100") {
                                 area = it
                             }
 
-                            Field("Bedrooms", bedrooms) {
+                            Field("Bedrooms", bedrooms, example = "e.g. 3") {
                                 bedrooms = it
                             }
 
-                            Field("Property type", propertyType) {
-                                propertyType = it
-                            }
+                            SelectionDropdown(
+                                label = "Property type",
+                                value = propertyType,
+                                options = propertyTypes,
+                                example = "Select property type",
+                                onValueChange = { propertyType = it }
+                            )
 
-                            Field("BER rating", ber) {
-                                ber = it
-                            }
+                            SelectionDropdown(
+                                label = "BER rating",
+                                value = ber,
+                                options = berRatings,
+                                example = "Select BER rating",
+                                onValueChange = { ber = it }
+                            )
                         }
                     }
 
@@ -1001,10 +908,7 @@ fun ALMobileApp() {
                     val bedroomCount = bedrooms.toIntOrNull()
 
                     val requestedLoan =
-                        if (
-                            depositValue != null &&
-                            propertyValue != null
-                        ) {
+                        if (depositValue != null && propertyValue != null) {
                             propertyValue - depositValue
                         } else {
                             0.0
@@ -1020,7 +924,6 @@ fun ALMobileApp() {
                         fixedAprPercent
                     ) {
                         runCatching {
-
                             AffordabilityCalculator.calculate(
                                 AffordabilityInput(
                                     annualGrossIncome = income.toDouble(),
@@ -1034,63 +937,88 @@ fun ALMobileApp() {
                         }.getOrNull()
                     }
 
-                    // MORTGAGE SUMMARY
+                    // ESTIMATED PAYMENTS
                     Card {
                         Column(
                             Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-
                             Text(
-                                "3. Mortgage summary",
+                                "3. Estimated Payments",
                                 style = MaterialTheme.typography.titleMedium
                             )
 
-                            Metric(
-                                "Requested mortgage",
-                                currency.format(
-                                    requestedLoan.coerceAtLeast(0.0)
-                                )
-                            )
-
-                            Metric(
-                                "Mortgage term",
-                                "${termYears ?: 0} years"
-                            )
-
-                            Metric(
-                                "Fixed APR",
-                                "%.1f%%".format(
-                                    Locale.UK,
-                                    fixedAprPercent
-                                )
-                            )
-
-                            Metric(
-                                "Estimated monthly repayment",
-                                applicationResult?.let {
-                                    currency.format(
-                                        it.estimatedMonthlyRepayment
-                                    )
-                                } ?: "Enter valid financial details"
-                            )
-
-                            Metric(
-                                "Estimated LTV",
-                                applicationResult?.let {
-                                    "%.1f%%".format(
-                                        Locale.UK,
-                                        it.ltvPercent
-                                    )
-                                } ?: "Not available"
-                            )
-
                             Text(
-                                "The APR shown here is a temporary display value. " +
-                                        "Your backend must supply the actual fixed rate " +
-                                        "before a real application is submitted.",
-                                style = MaterialTheme.typography.bodySmall
+                                "You can view an indicative estimate of your potential mortgage repayments."
                             )
+
+                            Button(
+                                onClick = {
+                                    showMortgageEstimate = !showMortgageEstimate
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (showMortgageEstimate) {
+                                        "Hide mortgage estimate"
+                                    } else {
+                                        "Would you like to see an estimate?"
+                                    }
+                                )
+                            }
+
+                            if (showMortgageEstimate) {
+
+                                HorizontalDivider()
+
+                                Metric(
+                                    "Requested mortgage",
+                                    currency.format(requestedLoan.coerceAtLeast(0.0))
+                                )
+
+                                Metric(
+                                    "Mortgage term",
+                                    "${termYears ?: 0} years"
+                                )
+
+                                Metric(
+                                    "Indicative APR",
+                                    "%.1f%%".format(Locale.UK, fixedAprPercent)
+                                )
+
+                                Metric(
+                                    "Estimated monthly repayment",
+                                    applicationResult?.let {
+                                        currency.format(it.estimatedMonthlyRepayment)
+                                    } ?: "Enter valid financial details"
+                                )
+
+                                Metric(
+                                    "Estimated LTV",
+                                    applicationResult?.let {
+                                        "%.1f%%".format(Locale.UK, it.ltvPercent)
+                                    } ?: "Not available"
+                                )
+
+                                HorizontalDivider()
+
+                                Text(
+                                    "Important information",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+
+                                Text(
+                                    "This mortgage estimate is provided for illustrative " +
+                                            "purposes only. The APR and estimated repayments " +
+                                            "are indicative and may change. The figures may " +
+                                            "be amended at a later stage following further " +
+                                            "assessment and review of your circumstances. " +
+                                            "This estimate does not constitute a mortgage " +
+                                            "offer, approval, or guarantee of lending.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
 
@@ -1103,9 +1031,7 @@ fun ALMobileApp() {
                         )
 
                         Button(
-                            onClick = {
-                                screen = Screen.AUTH
-                            },
+                            onClick = { screen = Screen.AUTH },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Sign in")
@@ -1115,50 +1041,41 @@ fun ALMobileApp() {
 
                         Button(
                             onClick = {
-
                                 when {
-
                                     isSavingApplication -> Unit
 
-                                    annualIncome == null ||
-                                            annualIncome <= 0.0 ->
+                                    annualIncome == null || annualIncome <= 0.0 ->
                                         notice = "Enter a valid annual gross income."
 
-                                    annualDebt == null ||
-                                            annualDebt < 0.0 ->
+                                    annualDebt == null || annualDebt < 0.0 ->
                                         notice = "Enter valid annual debt repayments."
 
-                                    depositValue == null ||
-                                            depositValue < 0.0 ->
+                                    depositValue == null || depositValue < 0.0 ->
                                         notice = "Enter a valid deposit."
 
-                                    propertyValue == null ||
-                                            propertyValue <= 0.0 ->
+                                    propertyValue == null || propertyValue <= 0.0 ->
                                         notice = "Enter a valid property price."
 
                                     depositValue >= propertyValue ->
                                         notice = "Deposit must be less than property price."
 
-                                    termYears == null ||
-                                            termYears !in 1..50 ->
+                                    termYears == null || termYears !in 1..50 ->
                                         notice = "Mortgage term must be between 1 and 50 years."
 
                                     county !in irishCounties ->
                                         notice = "Please select a valid county from the dropdown."
 
-                                    areaValue == null ||
-                                            areaValue <= 0.0 ->
+                                    areaValue == null || areaValue <= 0.0 ->
                                         notice = "Enter a valid floor area."
 
-                                    bedroomCount == null ||
-                                            bedroomCount <= 0 ->
+                                    bedroomCount == null || bedroomCount <= 0 ->
                                         notice = "Enter a valid number of bedrooms."
 
-                                    propertyType.isBlank() ->
-                                        notice = "Enter the property type."
+                                    propertyType !in propertyTypes ->
+                                        notice = "Please select a valid property type."
 
-                                    ber.isBlank() ->
-                                        notice = "Enter the BER rating."
+                                    ber !in berRatings ->
+                                        notice = "Please select a valid BER rating."
 
                                     repo.currentUid() == null -> {
                                         signedIn = false
@@ -1167,13 +1084,11 @@ fun ALMobileApp() {
                                     }
 
                                     else -> {
-
                                         isSavingApplication = true
                                         notice = ""
 
                                         scope.launchSafe(
                                             {
-
                                                 repo.saveApplication(
                                                     LoanApplication(
                                                         annualGrossIncome = annualIncome,
@@ -1191,18 +1106,13 @@ fun ALMobileApp() {
                                                 )
                                             },
                                             { error ->
-
                                                 isSavingApplication = false
 
                                                 if (error.isBlank()) {
-
                                                     applicationSaved = true
-
                                                     notice =
                                                         "Your mortgage application draft was saved successfully."
-
                                                     screen = Screen.STATUS
-
                                                 } else {
                                                     notice = error
                                                 }
@@ -1214,18 +1124,13 @@ fun ALMobileApp() {
                             enabled = !isSavingApplication,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-
                             if (isSavingApplication) {
-
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.dp
                                 )
-
                                 Spacer(Modifier.width(8.dp))
-
                                 Text("Saving application...")
-
                             } else {
                                 Text("Save mortgage application")
                             }
@@ -1233,18 +1138,14 @@ fun ALMobileApp() {
                     }
 
                     OutlinedButton(
-                        onClick = {
-                            screen = Screen.AFFORDABILITY
-                        },
+                        onClick = { screen = Screen.AFFORDABILITY },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Back to affordability calculator")
                     }
 
                     OutlinedButton(
-                        onClick = {
-                            screen = Screen.PROPERTY
-                        },
+                        onClick = { screen = Screen.PROPERTY },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Open Fair-Price Property Checker")
@@ -1269,9 +1170,10 @@ fun ALMobileApp() {
                     )
 
                     Field(
-                        "Message",
-                        chat,
-                        singleLine = false
+                        label = "Message",
+                        value = chat,
+                        singleLine = false,
+                        example = "Type your message here..."
                     ) {
                         chat = it
                     }
@@ -1290,10 +1192,7 @@ fun ALMobileApp() {
                 // PAYMENTS
                 Screen.PAYMENTS -> {
 
-                    Text(
-                        "Payments",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
+                    Text("Payments", style = MaterialTheme.typography.headlineSmall)
 
                     Text(
                         "Sandbox checkout for appraisal or application verification fees."
@@ -1324,16 +1223,16 @@ fun ALMobileApp() {
                     )
 
                     Field(
-                        "How can we help?",
-                        support,
-                        singleLine = false
+                        label = "How can we help?",
+                        value = support,
+                        singleLine = false,
+                        example = "Describe your question or issue..."
                     ) {
                         support = it
                     }
 
                     Button(
                         onClick = {
-
                             when {
                                 support.isBlank() ->
                                     notice = "Enter a support message."
@@ -1369,10 +1268,7 @@ fun ALMobileApp() {
                 // REVIEW
                 Screen.REVIEW -> {
 
-                    Text(
-                        "Reviews",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
+                    Text("Reviews", style = MaterialTheme.typography.headlineSmall)
 
                     Text("Your rating: $rating / 5")
 
@@ -1386,9 +1282,10 @@ fun ALMobileApp() {
                     )
 
                     Field(
-                        "Review (optional)",
-                        review,
-                        singleLine = false
+                        label = "Review (optional)",
+                        value = review,
+                        singleLine = false,
+                        example = "Tell us about your experience..."
                     ) {
                         review = it
                     }
@@ -1397,9 +1294,7 @@ fun ALMobileApp() {
                         onClick = {
                             scope.launchSafe(
                                 {
-                                    repo.submitReview(
-                                        ReviewInput(rating, review)
-                                    )
+                                    repo.submitReview(ReviewInput(rating, review))
                                 },
                                 {
                                     if (it.isBlank()) {
@@ -1426,13 +1321,11 @@ fun ALMobileApp() {
                     )
 
                     if (applicationSaved) {
-
                         Card {
                             Column(
                                 Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-
                                 Icon(
                                     Icons.Default.CheckCircle,
                                     contentDescription = null,
@@ -1449,9 +1342,7 @@ fun ALMobileApp() {
                                 )
                             }
                         }
-
                     } else {
-
                         Text(
                             "No newly saved application is available in this session."
                         )
@@ -1468,7 +1359,6 @@ fun ALMobileApp() {
                     )
 
                     stages.forEachIndexed { index, label ->
-
                         ListItem(
                             leadingContent = {
                                 Icon(
@@ -1480,11 +1370,8 @@ fun ALMobileApp() {
                                     contentDescription = null
                                 )
                             },
-                            headlineContent = {
-                                Text(label)
-                            },
+                            headlineContent = { Text(label) },
                             supportingContent = {
-
                                 if (index == 0 && applicationSaved) {
                                     Text("Application saved as a draft.")
                                 } else if (index > 0) {
@@ -1495,9 +1382,7 @@ fun ALMobileApp() {
                     }
 
                     Button(
-                        onClick = {
-                            screen = Screen.APPLY
-                        },
+                        onClick = { screen = Screen.APPLY },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("View application details")
@@ -1510,10 +1395,8 @@ fun ALMobileApp() {
 
 /**
  * Searchable county dropdown.
- *
- * Typing "C" displays counties beginning with C.
- * Typing "Co" narrows the results to counties beginning with Co.
- * Selecting a result fills the field with the full county name.
+ * Suggestions update 350 milliseconds after typing stops.
+ * Example text disappears while the field is focused.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1522,19 +1405,21 @@ private fun CountyDropdown(
     onValueChange: (String) -> Unit
 ) {
 
-    var expanded by remember {
-        mutableStateOf(false)
+    var expanded by remember { mutableStateOf(false) }
+    var isFocused by remember { mutableStateOf(false) }
+
+    var filteredCounties by remember {
+        mutableStateOf(irishCounties)
     }
 
-    val filteredCounties = remember(value) {
-        if (value.isBlank()) {
+    LaunchedEffect(value) {
+        delay(350)
+
+        filteredCounties = if (value.isBlank()) {
             irishCounties
         } else {
             irishCounties.filter {
-                it.startsWith(
-                    value.trim(),
-                    ignoreCase = true
-                )
+                it.startsWith(value.trim(), ignoreCase = true)
             }
         }
     }
@@ -1553,17 +1438,15 @@ private fun CountyDropdown(
                 onValueChange(it)
                 expanded = true
             },
-            label = {
-                Text("County")
-            },
+            label = { Text("County") },
             placeholder = {
-                Text("Type or select a county")
+                if (!isFocused && value.isBlank()) {
+                    Text("e.g. Cork")
+                }
             },
             singleLine = true,
             trailingIcon = {
-                ExposedDropdownMenuDefaults.TrailingIcon(
-                    expanded = expanded
-                )
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
             },
             supportingText = {
                 Text("Type a letter to filter the county list.")
@@ -1571,35 +1454,26 @@ private fun CountyDropdown(
             modifier = Modifier
                 .menuAnchor()
                 .fillMaxWidth()
+                .onFocusChanged {
+                    isFocused = it.isFocused
+                }
         )
 
         ExposedDropdownMenu(
             expanded = expanded,
-            onDismissRequest = {
-                expanded = false
-            }
+            onDismissRequest = { expanded = false }
         ) {
 
             if (filteredCounties.isEmpty()) {
-
                 DropdownMenuItem(
-                    text = {
-                        Text("No matching counties")
-                    },
-                    onClick = {
-                        expanded = false
-                    },
+                    text = { Text("No matching counties") },
+                    onClick = { expanded = false },
                     enabled = false
                 )
-
             } else {
-
                 filteredCounties.forEach { countyName ->
-
                     DropdownMenuItem(
-                        text = {
-                            Text(countyName)
-                        },
+                        text = { Text(countyName) },
                         onClick = {
                             onValueChange(countyName)
                             expanded = false
@@ -1611,19 +1485,94 @@ private fun CountyDropdown(
     }
 }
 
+/**
+ * Dropdown for property type and BER rating.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionDropdown(
+    label: String,
+    value: String,
+    options: List<String>,
+    example: String,
+    onValueChange: (String) -> Unit
+) {
+
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = {
+            expanded = !expanded
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+
+        OutlinedTextField(
+            value = value,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            placeholder = {
+                if (value.isBlank()) {
+                    Text(example)
+                }
+            },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            },
+            modifier = Modifier
+                .menuAnchor()
+                .fillMaxWidth()
+        )
+
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option) },
+                    onClick = {
+                        onValueChange(option)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Reusable text input.
+ * Example text is a placeholder, not a stored value.
+ * It disappears when focused and returns when left empty.
+ */
 @Composable
 private fun Field(
     label: String,
     value: String,
     singleLine: Boolean = true,
+    example: String = "Enter $label",
     onValue: (String) -> Unit
 ) {
+
+    var isFocused by remember { mutableStateOf(false) }
 
     OutlinedTextField(
         value = value,
         onValueChange = onValue,
         label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(),
+        placeholder = {
+            if (!isFocused && value.isBlank()) {
+                Text(example)
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged {
+                isFocused = it.isFocused
+            },
         singleLine = singleLine
     )
 }
@@ -1635,14 +1584,12 @@ private fun Metric(
 ) {
 
     Card {
-
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-
             Text(label)
 
             Text(
