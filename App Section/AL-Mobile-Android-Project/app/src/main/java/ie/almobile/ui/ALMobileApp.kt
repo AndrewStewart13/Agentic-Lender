@@ -388,6 +388,7 @@ fun ALMobileApp() {
                                                     if (message.isBlank()) {
                                                         notice = "Your borrower account has been created successfully."
                                                         password = ""
+                                                        confirmPassword = ""
                                                         screen = Screen.HOME
                                                     } else {
                                                         notice = message
