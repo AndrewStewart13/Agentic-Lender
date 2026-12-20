@@ -1,6 +1,7 @@
 
 import { getAuth } from "firebase-admin/auth";
-import { firebaseApp } from "../src/firebase/firebaseAdmin.js";
+import { FieldValue } from "firebase-admin/firestore";
+import { firebaseApp, db } from "../src/firebase/firebaseAdmin.js";
 
 async function main() {
     const email = process.argv[2];
@@ -8,7 +9,7 @@ async function main() {
 
     if (!email || !role) {
         throw new Error(
-            "Usage: setUserRole.ts <email> <role>"
+            "Usage: setUserRoles.ts <email> <role>"
         );
     }
 
@@ -21,7 +22,42 @@ async function main() {
     const auth = getAuth(firebaseApp);
     const user = await auth.getUserByEmail(email);
 
-    await auth.setCustomUserClaims(user.uid, { role });
+    // Preserve any other existing custom claims.
+    const existingClaims = user.customClaims ?? {};
+
+    await auth.setCustomUserClaims(user.uid, {
+        ...existingClaims,
+        role
+    });
+
+    // Automatically create or update the broker profile.
+    const brokerRef = db.collection("brokers").doc(user.uid);
+
+    if (role === "broker") {
+        await brokerRef.set({
+            uid: user.uid,
+            name: user.displayName ?? "",
+            email: user.email ?? email,
+            role: "broker",
+            active: true,
+            updatedAt: FieldValue.serverTimestamp(),
+            createdAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+
+        console.log(`Broker profile created/updated for ${email}`);
+    } else {
+        // Deactivate an existing broker profile if their role changes.
+        const brokerSnapshot = await brokerRef.get();
+
+        if (brokerSnapshot.exists) {
+            await brokerRef.update({
+                active: false,
+                updatedAt: FieldValue.serverTimestamp()
+            });
+
+            console.log(`Broker profile deactivated for ${email}`);
+        }
+    }
 
     console.log(`Assigned role '${role}' to ${email}`);
 }

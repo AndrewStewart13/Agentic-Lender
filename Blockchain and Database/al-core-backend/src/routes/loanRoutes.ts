@@ -11,6 +11,11 @@ import {
 } from "../controllers/loanController.js";
 
 import {
+    getLoanMessages,
+    sendLoanMessage
+} from "../controllers/messageController.js";
+
+import {
     authenticate,
     requireRole
 } from "../middleware/auth.js";
@@ -108,6 +113,28 @@ router.patch(
     requireRole("underwriter"),
     validateBody(AssignBrokerSchema),
     assignBroker
+);
+
+// --------------------------------------------------
+// GET /api/loans/:loanId/messages
+// Borrower and assigned broker only.
+// --------------------------------------------------
+
+router.get(
+    "/:loanId/messages",
+    requireRole("borrower", "broker"),
+    getLoanMessages
+);
+
+// --------------------------------------------------
+// POST /api/loans/:loanId/messages
+// Borrower and assigned broker only.
+// --------------------------------------------------
+
+router.post(
+    "/:loanId/messages",
+    requireRole("borrower", "broker"),
+    sendLoanMessage
 );
 
 export default router;
