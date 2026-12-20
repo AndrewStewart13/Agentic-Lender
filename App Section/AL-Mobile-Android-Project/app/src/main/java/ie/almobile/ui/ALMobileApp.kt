@@ -364,18 +364,25 @@ fun ALMobileApp() {
                                             notice = ""
                                             isRegistering = true
 
+
                                             scope.launchSafe(
                                                 {
-                                                    // If account creation succeeded previously
-                                                    // but profile registration failed, reuse
-                                                    // the currently signed-in Firebase account.
-                                                    if (repo.currentUid() == null) {
-                                                        repo.register(email, password)
+                                                    val enteredEmail = email.trim()
+
+                                                    // If another account is signed in, sign it out first.
+                                                    if (
+                                                        repo.currentUid() != null &&
+                                                        !repo.currentEmail().equals(enteredEmail, ignoreCase = true)
+                                                    ) {
+                                                        repo.signOut()
                                                     }
 
-                                                    val parts = dateOfBirth.trim().split("-")
-                                                    val dobForApi = "${parts[2]}-${parts[1]}-${parts[0]}"
+                                                    // Create the Firebase Authentication account if needed.
+                                                    if (repo.currentUid() == null) {
+                                                        repo.register(enteredEmail, password)
+                                                    }
 
+                                                    // Register the borrower profile using the validated DOB.
                                                     repo.registerBorrowerProfile(
                                                         firstName.trim(),
                                                         lastName.trim(),

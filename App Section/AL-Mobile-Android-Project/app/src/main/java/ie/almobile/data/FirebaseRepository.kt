@@ -45,6 +45,8 @@ class FirebaseRepository(
 
     fun currentUid(): String? = auth.currentUser?.uid
 
+    fun currentEmail(): String = auth.currentUser?.email.orEmpty()
+
     /**
      * Registers the signed-in Firebase user as a borrower
      * through the AL-Core backend.
