@@ -1,5 +1,6 @@
 
 import type { Request, Response } from "express";
+import { TextDecoder } from "node:util";
 import { db } from "../firebase/firebaseAdmin.js";
 
 import {
@@ -15,10 +16,16 @@ const allowedDocumentTypes: AuditDocumentType[] = [
   "UnderwriterApproval",
 ];
 
+const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
+
 function getLoanId(req: Request): string | null {
   const loanId = req.params.loanId;
 
-  return typeof loanId === "string" && loanId.trim()
+  return typeof loanId === "string" &&
+    loanId.trim() &&
+    loanId.length <= 128 &&
+    !loanId.includes("/") &&
+    !/[\u0000-\u001F\u007F]/.test(loanId)
     ? loanId.trim()
     : null;
 }
@@ -31,14 +38,63 @@ function getDocumentType(value: unknown): AuditDocumentType | null {
 }
 
 /**
+ * Validates the actual uploaded file contents.
+ *
+ * Supported formats:
+ * - PDF: checks the PDF file signature and EOF marker.
+ * - Plain text: checks valid UTF-8 and rejects binary control characters.
+ *
+ * MIME type and filename are not trusted as proof of file format.
+ */
+function isValidUploadedDocument(file: Express.Multer.File): boolean {
+  const buffer = file.buffer;
+
+  if (
+    !Buffer.isBuffer(buffer) ||
+    buffer.length === 0 ||
+    buffer.length > MAX_DOCUMENT_SIZE
+  ) {
+    return false;
+  }
+
+  // PDF validation.
+  const pdfHeader = Buffer.from("%PDF-");
+  const pdfHeaderMatches = buffer
+    .subarray(0, pdfHeader.length)
+    .equals(pdfHeader);
+
+  if (pdfHeaderMatches) {
+    const tail = buffer.subarray(Math.max(0, buffer.length - 1024));
+
+    return tail.includes(Buffer.from("%%EOF"));
+  }
+
+  // Plain-text validation.
+  try {
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const text = decoder.decode(buffer);
+
+    if (!text.trim()) {
+      return false;
+    }
+
+    // Reject null bytes and unsupported control characters.
+    if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
+      return false;
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Returns the loan only if the authenticated user is allowed to access it.
  *
  * Underwriters can access all loans.
  * Brokers can access loans assigned to their UID.
  * Borrowers can access loans belonging to their UID.
- *
- * Returning null for both missing and inaccessible loans avoids
- * disclosing whether another user's loan exists.
  */
 async function getAccessibleLoan(
   req: Request,
@@ -83,11 +139,6 @@ async function getAccessibleLoan(
   return null;
 }
 
-function isValidTestDocument(buffer: Buffer): boolean {
-  return buffer.length > 0 &&
-    buffer.toString("utf8").startsWith("AL-Core test");
-}
-
 function sendLoanNotFound(res: Response) {
   return res.status(404).json({
     success: false,
@@ -95,11 +146,22 @@ function sendLoanNotFound(res: Response) {
   });
 }
 
+/**
+ * Register a document hash.
+ * Only underwriters may register documents.
+ */
 export async function registerLoanDocument(
   req: Request,
   res: Response
 ) {
   try {
+    if (req.user?.role !== "underwriter") {
+      return res.status(403).json({
+        success: false,
+        message: "Only underwriters can register loan documents.",
+      });
+    }
+
     const loanId = getLoanId(req);
     const documentType = getDocumentType(req.body?.documentType);
 
@@ -118,10 +180,10 @@ export async function registerLoanDocument(
       });
     }
 
-    if (!req.file || !isValidTestDocument(req.file.buffer)) {
+    if (!req.file || !isValidUploadedDocument(req.file)) {
       return res.status(400).json({
         success: false,
-        message: "A valid AL-Core test document is required.",
+        message: "Invalid document. Upload a valid PDF or UTF-8 text file.",
       });
     }
 
@@ -152,8 +214,9 @@ export async function registerLoanDocument(
   }
 }
 
-
-
+/**
+ * Verify a document against a registered blockchain version.
+ */
 export async function verifyLoanDocument(
   req: Request,
   res: Response
@@ -177,10 +240,21 @@ export async function verifyLoanDocument(
       });
     }
 
-    if (!req.file || !isValidTestDocument(req.file.buffer)) {
+    // UnderwriterApproval documents are restricted.
+    if (
+      documentType === "UnderwriterApproval" &&
+      req.user?.role !== "underwriter"
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not permitted to verify underwriter approval documents.",
+      });
+    }
+
+    if (!req.file || !isValidUploadedDocument(req.file)) {
       return res.status(400).json({
         success: false,
-        message: "A valid AL-Core test document is required.",
+        message: "Invalid document. Upload a valid PDF or UTF-8 text file.",
       });
     }
 
@@ -202,14 +276,12 @@ export async function verifyLoanDocument(
       }
     }
 
-    // Check that the authenticated user can access this loan.
     const loan = await getAccessibleLoan(req, loanId);
 
     if (!loan) {
       return sendLoanNotFound(res);
     }
 
-    // A document must already be registered before it can be verified.
     const registeredDocument = await db
       .collection("loans")
       .doc(loanId)
@@ -246,7 +318,10 @@ export async function verifyLoanDocument(
   }
 }
 
-
+/**
+ * Retrieve the audit trail for an accessible loan.
+ * Non-underwriters cannot view UnderwriterApproval audit records.
+ */
 export async function getLoanDocumentAuditTrail(
   req: Request,
   res: Response
@@ -269,11 +344,18 @@ export async function getLoanDocumentAuditTrail(
 
     const auditTrail = await getLoanAuditHistory(loanId);
 
+    const visibleAuditTrail =
+      req.user?.role === "underwriter"
+        ? auditTrail
+        : auditTrail.filter(
+            (entry) => entry.documentType !== "UnderwriterApproval"
+          );
+
     return res.status(200).json({
       success: true,
       loanId,
-      count: auditTrail.length,
-      auditTrail,
+      count: visibleAuditTrail.length,
+      auditTrail: visibleAuditTrail,
     });
   } catch (error) {
     console.error("Retrieving document audit trail failed:", error);
