@@ -81,7 +81,7 @@ router.get(
 
 router.post(
     "/",
-    requireRole("underwriter"),
+    requireRole("underwriter", "borrower"),
     validateBody(CreateLoanSchema),
     createLoan
 );

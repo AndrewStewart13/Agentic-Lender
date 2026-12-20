@@ -45,17 +45,29 @@ interface ListLoansQuery {
     limit?: number;
 }
 
+interface AssignBrokerBody {
+    brokerUid: string;
+}
+
 // --------------------------------------------------
-// Helper: get authenticated Firebase UID
+// Helpers
 // --------------------------------------------------
 
 function getActorUid(req: Request): string | null {
     return req.user?.uid ?? null;
 }
 
+function getActorRole(req: Request): string | null {
+    return req.user?.role ?? null;
+}
+
 // --------------------------------------------------
 // POST /api/loans
 // Create loan in Firestore and register on blockchain.
+//
+// Borrowers can create loans for themselves.
+// Underwriters can create loans for borrowers.
+// Brokers cannot create loans.
 // --------------------------------------------------
 
 export async function createLoan(
@@ -64,11 +76,23 @@ export async function createLoan(
 ) {
     try {
         const actorUid = getActorUid(req);
+        const actorRole = getActorRole(req);
 
-        if (!actorUid) {
+        if (!actorUid || !actorRole) {
             return res.status(401).json({
                 success: false,
                 message: "Authenticated user information is missing."
+            });
+        }
+
+        // Only borrowers and underwriters can create loans.
+        if (
+            actorRole !== "borrower" &&
+            actorRole !== "underwriter"
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: "You are not authorised to create loans."
             });
         }
 
@@ -78,7 +102,7 @@ export async function createLoan(
 
         const {
             loanId,
-            borrowerUid,
+            borrowerUid: requestedBorrowerUid,
             loanType,
             principalAmount,
             aprBps,
@@ -87,7 +111,7 @@ export async function createLoan(
 
         if (
             !loanId?.trim() ||
-            !borrowerUid?.trim() ||
+            !requestedBorrowerUid?.trim() ||
             !loanType ||
             principalAmount === undefined ||
             aprBps === undefined ||
@@ -99,6 +123,16 @@ export async function createLoan(
             });
         }
 
+        // IMPORTANT:
+        // Never trust a borrowerUid supplied by the Android app.
+        // Borrowers must always use their authenticated Firebase UID.
+        //
+        // Underwriters can create loans for another borrower.
+        const borrowerUid =
+            actorRole === "borrower"
+                ? actorUid
+                : requestedBorrowerUid.trim();
+
         if (!["Mortgage", "HELOC"].includes(loanType)) {
             return res.status(400).json({
                 success: false,
@@ -108,8 +142,7 @@ export async function createLoan(
 
         if (
             typeof principalAmount !== "string" ||
-            !/^\d+$/.test(principalAmount) ||
-            BigInt(principalAmount) <= 0n
+            !/^[1-9]\d*$/.test(principalAmount)
         ) {
             return res.status(400).json({
                 success: false,
@@ -139,7 +172,25 @@ export async function createLoan(
             });
         }
 
-        const borrower = await getAuth().getUser(borrowerUid);
+        // Confirm that the borrower exists and has the borrower role.
+        let borrower;
+
+        try {
+            borrower = await getAuth().getUser(borrowerUid);
+        } catch (error) {
+            const errorCode = (
+                error as { code?: string }
+            )?.code;
+
+            if (errorCode === "auth/user-not-found") {
+                return res.status(400).json({
+                    success: false,
+                    message: "The specified borrower account does not exist."
+                });
+            }
+
+            throw error;
+        }
 
         if (borrower.customClaims?.role !== "borrower") {
             return res.status(400).json({
@@ -148,8 +199,9 @@ export async function createLoan(
             });
         }
 
+        // Create the Firestore loan and start the blockchain workflow.
         const result = await createIntegratedLoan({
-            loanId,
+            loanId: loanId.trim(),
             borrowerUid,
             assignedBrokerUid: null,
             loanType,
@@ -159,7 +211,11 @@ export async function createLoan(
             actorUid
         });
 
-        return res.status(201).json(result);
+        return res.status(201).json({
+            success: true,
+            message: "Loan created successfully.",
+            ...result
+        });
 
     } catch (error) {
         console.error("Create loan API error:", error);
@@ -191,8 +247,10 @@ export async function createLoan(
 // --------------------------------------------------
 // GET /api/loans
 // Retrieve loans from Firestore.
-// Brokers only see loans assigned to them.
-// Borrowers only see their own loans.
+//
+// Underwriters see all loans.
+// Brokers see assigned loans.
+// Borrowers see their own loans.
 // --------------------------------------------------
 
 export async function listLoans(
@@ -200,31 +258,52 @@ export async function listLoans(
     res: Response
 ) {
     try {
+        const actorUid = getActorUid(req);
+        const actorRole = getActorRole(req);
+
+        if (!actorUid || !actorRole) {
+            return res.status(401).json({
+                success: false,
+                message: "Authenticated user information is missing."
+            });
+        }
+
+        if (
+            !["underwriter", "broker", "borrower"].includes(actorRole)
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: "You are not authorised to view loans."
+            });
+        }
+
         const queryParams = (
             res.locals.validatedQuery ?? req.query
         ) as ListLoansQuery;
 
         const { status, limit } = queryParams;
 
+        const safeLimit = Math.min(
+            Math.max(Number(limit) || 25, 1),
+            100
+        );
+
         let query: FirebaseFirestore.Query =
             db.collection("loans");
 
-        
-        // Restrict brokers to their assigned loans.
-        if (req.user?.role === "broker") {
+        if (actorRole === "broker") {
             query = query.where(
                 "assignedBrokerUid",
                 "==",
-                req.user.uid
+                actorUid
             );
         }
 
-        // Restrict borrowers to loans belonging to their Firebase UID.
-        if (req.user?.role === "borrower") {
+        if (actorRole === "borrower") {
             query = query.where(
                 "borrowerUid",
                 "==",
-                req.user.uid
+                actorUid
             );
         }
 
@@ -234,7 +313,7 @@ export async function listLoans(
 
         const snapshot = await query
             .orderBy("createdAt", "desc")
-            .limit(limit ?? 25)
+            .limit(safeLimit)
             .get();
 
         const loans = snapshot.docs.map((document) => ({
@@ -261,7 +340,6 @@ export async function listLoans(
 // --------------------------------------------------
 // GET /api/loans/:loanId
 // Retrieve one loan from Firestore.
-// Brokers can only access their assigned loans.
 // --------------------------------------------------
 
 export async function getLoan(
@@ -269,7 +347,25 @@ export async function getLoan(
     res: Response
 ) {
     try {
+        const actorUid = getActorUid(req);
+        const actorRole = getActorRole(req);
         const loanId = req.params.loanId;
+
+        if (!actorUid || !actorRole) {
+            return res.status(401).json({
+                success: false,
+                message: "Authenticated user information is missing."
+            });
+        }
+
+        if (
+            !["underwriter", "broker", "borrower"].includes(actorRole)
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: "You are not authorised to view loans."
+            });
+        }
 
         if (typeof loanId !== "string" || !loanId.trim()) {
             return res.status(400).json({
@@ -292,11 +388,9 @@ export async function getLoan(
 
         const loanData = snapshot.data();
 
-        
-        // Prevent brokers from accessing loans assigned to others.
         if (
-            req.user?.role === "broker" &&
-            loanData?.assignedBrokerUid !== req.user.uid
+            actorRole === "broker" &&
+            loanData?.assignedBrokerUid !== actorUid
         ) {
             return res.status(404).json({
                 success: false,
@@ -304,10 +398,9 @@ export async function getLoan(
             });
         }
 
-        // Prevent borrowers from accessing another borrower's loan.
         if (
-            req.user?.role === "borrower" &&
-            loanData?.borrowerUid !== req.user.uid
+            actorRole === "borrower" &&
+            loanData?.borrowerUid !== actorUid
         ) {
             return res.status(404).json({
                 success: false,
@@ -392,7 +485,10 @@ export async function updateLoanStatus(
             actorUid
         );
 
-        return res.status(200).json(result);
+        return res.status(200).json({
+            success: true,
+            ...result
+        });
 
     } catch (error) {
         console.error("Update loan status API error:", error);
@@ -413,15 +509,9 @@ export async function updateLoanStatus(
 
         if (
             message.toLowerCase().includes("invalid status") ||
-            message.toLowerCase().includes("status unchanged")
+            message.toLowerCase().includes("status unchanged") ||
+            message.toLowerCase().includes("not confirmed")
         ) {
-            return res.status(409).json({
-                success: false,
-                message
-            });
-        }
-
-        if (message.toLowerCase().includes("not confirmed")) {
             return res.status(409).json({
                 success: false,
                 message
@@ -438,7 +528,6 @@ export async function updateLoanStatus(
 // --------------------------------------------------
 // GET /api/loans/:loanId/audit-events
 // Retrieve loan lifecycle audit events.
-// Brokers can only access events for their assigned loans.
 // --------------------------------------------------
 
 export async function getLoanAuditEvents(
@@ -446,7 +535,25 @@ export async function getLoanAuditEvents(
     res: Response
 ) {
     try {
+        const actorUid = getActorUid(req);
+        const actorRole = getActorRole(req);
         const loanId = req.params.loanId;
+
+        if (!actorUid || !actorRole) {
+            return res.status(401).json({
+                success: false,
+                message: "Authenticated user information is missing."
+            });
+        }
+
+        if (
+            !["underwriter", "broker", "borrower"].includes(actorRole)
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: "You are not authorised to view audit events."
+            });
+        }
 
         if (typeof loanId !== "string" || !loanId.trim()) {
             return res.status(400).json({
@@ -467,10 +574,9 @@ export async function getLoanAuditEvents(
 
         const loanData = loanSnapshot.data();
 
-        // Prevent brokers from viewing another broker's audit events.
         if (
-            req.user?.role === "broker" &&
-            loanData?.assignedBrokerUid !== req.user.uid
+            actorRole === "broker" &&
+            loanData?.assignedBrokerUid !== actorUid
         ) {
             return res.status(404).json({
                 success: false,
@@ -478,18 +584,15 @@ export async function getLoanAuditEvents(
             });
         }
 
-
-        // Prevent borrowers from viewing another borrower's audit events.
         if (
-            req.user?.role === "borrower" &&
-            loanData?.borrowerUid !== req.user.uid
+            actorRole === "borrower" &&
+            loanData?.borrowerUid !== actorUid
         ) {
             return res.status(404).json({
                 success: false,
                 message: "Loan not found."
             });
         }
-
 
         const auditSnapshot = await loanRef
             .collection("auditEvents")
@@ -529,11 +632,20 @@ export async function assignBroker(
 ) {
     try {
         const actorUid = getActorUid(req);
+        const actorRole = getActorRole(req);
 
-        if (!actorUid) {
+        if (!actorUid || !actorRole) {
             return res.status(401).json({
                 success: false,
                 message: "Authenticated user information is missing."
+            });
+        }
+
+        // Only underwriters can assign brokers.
+        if (actorRole !== "underwriter") {
+            return res.status(403).json({
+                success: false,
+                message: "Only underwriters can assign brokers."
             });
         }
 
@@ -546,7 +658,10 @@ export async function assignBroker(
             });
         }
 
-        const body = res.locals.validatedBody ?? req.body;
+        const body = (
+            res.locals.validatedBody ?? req.body
+        ) as AssignBrokerBody;
+
         const brokerUid = body.brokerUid;
 
         if (
@@ -559,13 +674,14 @@ export async function assignBroker(
             });
         }
 
-        // Confirm that the Firebase user exists and has the broker role.
         let broker;
 
         try {
             broker = await getAuth().getUser(brokerUid);
         } catch (error) {
-            const errorCode = (error as { code?: string }).code;
+            const errorCode = (
+                error as { code?: string }
+            ).code;
 
             if (errorCode === "auth/user-not-found") {
                 return res.status(400).json({
@@ -589,7 +705,6 @@ export async function assignBroker(
 
         let previousBrokerUid: string | null = null;
 
-        // Update the loan and record its audit event atomically.
         await db.runTransaction(async (transaction) => {
             const loanSnapshot = await transaction.get(loanRef);
 
