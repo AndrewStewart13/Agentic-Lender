@@ -211,10 +211,9 @@ export async function createLoan(
             actorUid
         });
 
-        return res.status(201).json({
-            success: true,
-            message: "Loan created successfully.",
-            ...result
+        res.status(201).json({
+            ...result,
+            message: "Loan created successfully"
         });
 
     } catch (error) {
@@ -485,8 +484,7 @@ export async function updateLoanStatus(
             actorUid
         );
 
-        return res.status(200).json({
-            success: true,
+        res.json({
             ...result
         });
 
