@@ -1,3 +1,4 @@
+
 package ie.almobile.ui
 
 import androidx.compose.foundation.layout.*
@@ -18,13 +19,26 @@ import java.text.NumberFormat
 import java.util.Locale
 import androidx.compose.material3.ExperimentalMaterial3Api
 
-private enum class Screen { HOME, AUTH, AFFORDABILITY, PROPERTY, APPLY, MESSAGES, PAYMENTS, SUPPORT, REVIEW, STATUS }
+private enum class Screen {
+    HOME,
+    AUTH,
+    REGISTER,
+    AFFORDABILITY,
+    PROPERTY,
+    APPLY,
+    MESSAGES,
+    PAYMENTS,
+    SUPPORT,
+    REVIEW,
+    STATUS
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ALMobileApp() {
     var screen by remember { mutableStateOf(Screen.HOME) }
     var notice by remember { mutableStateOf("") }
+
     var income by remember { mutableStateOf("80000") }
     var debts by remember { mutableStateOf("12000") }
     var deposit by remember { mutableStateOf("40000") }
@@ -35,16 +49,31 @@ fun ALMobileApp() {
     var bedrooms by remember { mutableStateOf("3") }
     var propertyType by remember { mutableStateOf("House") }
     var ber by remember { mutableStateOf("B2") }
+
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+
+    var firstName by remember { mutableStateOf("") }
+    var lastName by remember { mutableStateOf("") }
+    var dateOfBirth by remember { mutableStateOf("") }
+    var isRegistering by remember { mutableStateOf(false) }
+
     var chat by remember { mutableStateOf("") }
     var support by remember { mutableStateOf("") }
     var review by remember { mutableStateOf("") }
     var rating by remember { mutableIntStateOf(5) }
-    var result by remember { mutableStateOf<ie.almobile.data.AffordabilityResult?>(null) }
-    var valuation by remember { mutableStateOf<ie.almobile.data.ValuationResult?>(null) }
 
-    val currency = remember { NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IE")) }
+    var result by remember {
+        mutableStateOf<ie.almobile.data.AffordabilityResult?>(null)
+    }
+    var valuation by remember {
+        mutableStateOf<ie.almobile.data.ValuationResult?>(null)
+    }
+
+    val currency = remember {
+        NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IE"))
+    }
+
     val repo = remember { ie.almobile.data.FirebaseRepository() }
     val scope = rememberCoroutineScope()
     val signedIn = repo.currentUid() != null
@@ -53,123 +82,614 @@ fun ALMobileApp() {
         topBar = {
             TopAppBar(
                 title = { Text("AL-Mobile") },
-                navigationIcon = { Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.padding(start = 16.dp)) }
+                navigationIcon = {
+                    Icon(
+                        Icons.Default.Home,
+                        contentDescription = null,
+                        modifier = Modifier.padding(start = 16.dp)
+                    )
+                }
             )
         },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(selected = screen == Screen.HOME, onClick = { screen = Screen.HOME }, icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("Home") })
-                NavigationBarItem(selected = screen == Screen.AFFORDABILITY, onClick = { screen = Screen.AFFORDABILITY }, icon = { Icon(Icons.Default.Calculate, null) }, label = { Text("Afford") })
-                NavigationBarItem(selected = screen == Screen.PROPERTY, onClick = { screen = Screen.PROPERTY }, icon = { Icon(Icons.Default.House, null) }, label = { Text("Property") })
-                NavigationBarItem(selected = screen == Screen.STATUS, onClick = { screen = Screen.STATUS }, icon = { Icon(Icons.Default.Timeline, null) }, label = { Text("Status") })
+                NavigationBarItem(
+                    selected = screen == Screen.HOME,
+                    onClick = { screen = Screen.HOME },
+                    icon = { Icon(Icons.Default.Dashboard, null) },
+                    label = { Text("Home") }
+                )
+                NavigationBarItem(
+                    selected = screen == Screen.AFFORDABILITY,
+                    onClick = { screen = Screen.AFFORDABILITY },
+                    icon = { Icon(Icons.Default.Calculate, null) },
+                    label = { Text("Afford") }
+                )
+                NavigationBarItem(
+                    selected = screen == Screen.PROPERTY,
+                    onClick = { screen = Screen.PROPERTY },
+                    icon = { Icon(Icons.Default.House, null) },
+                    label = { Text("Property") }
+                )
+                NavigationBarItem(
+                    selected = screen == Screen.STATUS,
+                    onClick = { screen = Screen.STATUS },
+                    icon = { Icon(Icons.Default.Timeline, null) },
+                    label = { Text("Status") }
+                )
             }
         }
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             if (notice.isNotBlank()) {
-                AssistChip(onClick = { notice = "" }, label = { Text(notice) }, leadingIcon = { Icon(Icons.Default.Info, null) })
+                AssistChip(
+                    onClick = { notice = "" },
+                    label = { Text(notice) },
+                    leadingIcon = { Icon(Icons.Default.Info, null) }
+                )
             }
+
             when (screen) {
                 Screen.HOME -> {
-                    Text("Smarter mortgage decisions", style = MaterialTheme.typography.headlineMedium)
-                    Text("Estimate affordability, check a property, and track your mortgage application.")
+                    Text(
+                        "Smarter mortgage decisions",
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    Text(
+                        "Estimate affordability, check a property, and track your mortgage application."
+                    )
+
                     Card {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(if (signedIn) "Signed in" else "Sign in to save your application", style = MaterialTheme.typography.titleMedium)
-                            Button(onClick = { screen = Screen.AUTH }, modifier = Modifier.fillMaxWidth()) { Text(if (signedIn) "Account" else "Register / Login") }
-                            OutlinedButton(onClick = { screen = Screen.AFFORDABILITY }, modifier = Modifier.fillMaxWidth()) { Text("Calculate affordability") }
-                            OutlinedButton(onClick = { screen = Screen.PROPERTY }, modifier = Modifier.fillMaxWidth()) { Text("Fair-Price Property Checker") }
-                            OutlinedButton(onClick = { screen = Screen.APPLY }, modifier = Modifier.fillMaxWidth()) { Text("Start loan application") }
-                            OutlinedButton(onClick = { screen = Screen.MESSAGES }, modifier = Modifier.fillMaxWidth()) { Text("Broker / Officer messages") }
-                            OutlinedButton(onClick = { screen = Screen.PAYMENTS }, modifier = Modifier.fillMaxWidth()) { Text("Payments (sandbox)") }
-                            OutlinedButton(onClick = { screen = Screen.SUPPORT }, modifier = Modifier.fillMaxWidth()) { Text("Support") }
-                            OutlinedButton(onClick = { screen = Screen.REVIEW }, modifier = Modifier.fillMaxWidth()) { Text("Rate AL-Mobile") }
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                if (signedIn) "Signed in" else "Sign in to save your application",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+
+                            Button(
+                                onClick = { screen = Screen.AUTH },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (signedIn) "Account" else "Register / Login")
+                            }
+
+                            OutlinedButton(
+                                onClick = { screen = Screen.AFFORDABILITY },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Calculate affordability")
+                            }
+
+                            OutlinedButton(
+                                onClick = { screen = Screen.PROPERTY },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Fair-Price Property Checker")
+                            }
+
+                            OutlinedButton(
+                                onClick = { screen = Screen.APPLY },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Start loan application")
+                            }
+
+                            OutlinedButton(
+                                onClick = { screen = Screen.MESSAGES },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Broker / Officer messages")
+                            }
+
+                            OutlinedButton(
+                                onClick = { screen = Screen.PAYMENTS },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Payments (sandbox)")
+                            }
+
+                            OutlinedButton(
+                                onClick = { screen = Screen.SUPPORT },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Support")
+                            }
+
+                            OutlinedButton(
+                                onClick = { screen = Screen.REVIEW },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Rate AL-Mobile")
+                            }
                         }
                     }
-                    Text("Calculations and model outputs are indicative only, not an offer of credit or a formal valuation.", style = MaterialTheme.typography.bodySmall)
+
+                    Text(
+                        "Calculations and model outputs are indicative only, not an offer of credit or a formal valuation.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
+
                 Screen.AUTH -> {
-                    Text("Secure account", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "Secure account",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Text("Log in to access your AL-Mobile account.")
+
                     Field("Email", email) { email = it }
-                    Field("Password (10+ characters)", password) { password = it }
-                    Button(onClick = { scope.launchSafe({ repo.login(email, password) }, { notice = it.ifBlank { "Signed in." }; screen = Screen.HOME }) }, modifier = Modifier.fillMaxWidth()) { Text("Login") }
-                    OutlinedButton(onClick = { scope.launchSafe({ repo.register(email, password) }, { notice = it.ifBlank { "Account created." }; screen = Screen.HOME }) }, modifier = Modifier.fillMaxWidth()) { Text("Create account") }
-                    Text("Social sign-in needs Firebase provider configuration and OAuth client setup.", style = MaterialTheme.typography.bodySmall)
+
+                    Field("Password (10+ characters)", password) {
+                        password = it
+                    }
+
+                    Button(
+                        onClick = {
+                            scope.launchSafe(
+                                { repo.login(email, password) },
+                                {
+                                    notice = it.ifBlank { "Signed in." }
+                                    screen = Screen.HOME
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Login")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            notice = ""
+                            screen = Screen.REGISTER
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Create an account")
+                    }
+
+                    Text(
+                        "Social sign-in needs Firebase provider configuration and OAuth client setup.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
-                Screen.AFFORDABILITY -> {
-                    Text("Affordability calculator", style = MaterialTheme.typography.headlineSmall)
-                    Field("Household annual gross income (€)", income) { income = it }
-                    Field("Annual debt repayments (€)", debts) { debts = it }
-                    Field("Deposit (€)", deposit) { deposit = it }
-                    Field("Property price (€)", price) { price = it }
-                    Field("Mortgage term (years)", term) { term = it }
-                    Button(onClick = {
-                        runCatching {
-                            AffordabilityCalculator.calculate(AffordabilityInput(income.toDouble(), debts.toDouble(), deposit.toDouble(), term.toInt(), price.toDouble()))
-                        }.onSuccess { result = it; notice = "" }.onFailure { notice = it.message ?: "Check your inputs." }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Calculate") }
-                    result?.let {
-                        Metric("Estimated loan", currency.format(it.estimatedLoanAmount))
-                        Metric("Estimated LTV", "%.1f%%".format(it.ltvPercent))
-                        Metric("Debt-to-income", "%.1f%%".format(it.dtiPercent))
-                        it.notes.forEach { note -> Text("• $note") }
+
+                Screen.REGISTER -> {
+                    Text(
+                        "Create your account",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+
+                    Text(
+                        "Enter your details below to register as an AL-Mobile borrower."
+                    )
+
+                    Card {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                "Personal details",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+
+                            Field("First name", firstName) {
+                                firstName = it
+                            }
+
+                            Field("Last name", lastName) {
+                                lastName = it
+                            }
+
+                            Field("Date of birth (YYYY-MM-DD)", dateOfBirth) {
+                                dateOfBirth = it
+                            }
+
+                            HorizontalDivider()
+
+                            Text(
+                                "Login details",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+
+                            Field("Email address", email) {
+                                email = it
+                            }
+
+                            Field("Password (10+ characters)", password) {
+                                password = it
+                            }
+
+                            Text(
+                                "Your details will be used to create your borrower profile.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+
+                            Button(
+                                onClick = {
+                                    val validDateFormat =
+                                        Regex("""\d{4}-\d{2}-\d{2}""")
+                                            .matches(dateOfBirth.trim())
+
+                                    when {
+                                        firstName.isBlank() ->
+                                            notice = "Please enter your first name."
+
+                                        lastName.isBlank() ->
+                                            notice = "Please enter your last name."
+
+                                        !validDateFormat ->
+                                            notice = "Enter your date of birth in YYYY-MM-DD format."
+
+                                        email.isBlank() ->
+                                            notice = "Please enter your email address."
+
+                                        password.length < 10 ->
+                                            notice = "Your password must be at least 10 characters."
+
+                                        isRegistering -> Unit
+
+                                        else -> {
+                                            notice = ""
+                                            isRegistering = true
+
+                                            scope.launchSafe(
+                                                {
+                                                    // If account creation succeeded previously
+                                                    // but profile registration failed, reuse
+                                                    // the currently signed-in Firebase account.
+                                                    if (repo.currentUid() == null) {
+                                                        repo.register(email, password)
+                                                    }
+
+                                                    repo.registerBorrowerProfile(
+                                                        firstName.trim(),
+                                                        lastName.trim(),
+                                                        dateOfBirth.trim()
+                                                    )
+                                                },
+                                                { message ->
+                                                    isRegistering = false
+
+                                                    if (message.isBlank()) {
+                                                        notice = "Your borrower account has been created successfully."
+                                                        password = ""
+                                                        screen = Screen.HOME
+                                                    } else {
+                                                        notice = message
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                },
+                                enabled = !isRegistering,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (isRegistering) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Creating account...")
+                                } else {
+                                    Text("Create borrower account")
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    notice = ""
+                                    isRegistering = false
+                                    screen = Screen.AUTH
+                                },
+                                enabled = !isRegistering,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.ArrowBack, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Back to Login")
+                            }
+                        }
                     }
                 }
+
+                Screen.AFFORDABILITY -> {
+                    Text(
+                        "Affordability calculator",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+
+                    Field("Household annual gross income (€)", income) {
+                        income = it
+                    }
+                    Field("Annual debt repayments (€)", debts) {
+                        debts = it
+                    }
+                    Field("Deposit (€)", deposit) {
+                        deposit = it
+                    }
+                    Field("Property price (€)", price) {
+                        price = it
+                    }
+                    Field("Mortgage term (years)", term) {
+                        term = it
+                    }
+
+                    Button(
+                        onClick = {
+                            runCatching {
+                                AffordabilityCalculator.calculate(
+                                    AffordabilityInput(
+                                        income.toDouble(),
+                                        debts.toDouble(),
+                                        deposit.toDouble(),
+                                        term.toInt(),
+                                        price.toDouble()
+                                    )
+                                )
+                            }.onSuccess {
+                                result = it
+                                notice = ""
+                            }.onFailure {
+                                notice = it.message ?: "Check your inputs."
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Calculate")
+                    }
+
+                    result?.let {
+                        Metric(
+                            "Estimated loan",
+                            currency.format(it.estimatedLoanAmount)
+                        )
+                        Metric(
+                            "Estimated LTV",
+                            "%.1f%%".format(it.ltvPercent)
+                        )
+                        Metric(
+                            "Debt-to-income",
+                            "%.1f%%".format(it.dtiPercent)
+                        )
+                        it.notes.forEach { note ->
+                            Text("• $note")
+                        }
+                    }
+                }
+
                 Screen.PROPERTY -> {
-                    Text("Fair-Price Property Checker", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "Fair-Price Property Checker",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+
                     Field("County / location", county) { county = it }
                     Field("Floor area (m²)", area) { area = it }
                     Field("Bedrooms", bedrooms) { bedrooms = it }
                     Field("Property type", propertyType) { propertyType = it }
                     Field("BER rating", ber) { ber = it }
-                    Button(onClick = {
-                        notice = "Valuation API is not configured. Set VALUATION_API_BASE_URL and implement/authenticate the valuation endpoint."
-                        valuation = null
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Get ML valuation") }
-                    valuation?.let { Metric("Estimated value", currency.format(it.estimatedValue)); Text(it.disclaimer) }
-                    Text("The existing ML API URL and authentication must be supplied by your team.", style = MaterialTheme.typography.bodySmall)
+
+                    Button(
+                        onClick = {
+                            notice = "Valuation API is not configured. Set VALUATION_API_BASE_URL and implement/authenticate the valuation endpoint."
+                            valuation = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Get ML valuation")
+                    }
+
+                    valuation?.let {
+                        Metric("Estimated value", currency.format(it.estimatedValue))
+                        Text(it.disclaimer)
+                    }
+
+                    Text(
+                        "The existing ML API URL and authentication must be supplied by your team.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
+
                 Screen.APPLY -> {
-                    Text("Loan application", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "Loan application",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
                     Text("Review the details and save a draft to your account.")
-                    Button(onClick = {
-                        scope.launchSafe({
-                            repo.saveApplication(LoanApplication(
-                                annualGrossIncome = income.toDouble(), annualDebtPayments = debts.toDouble(),
-                                deposit = deposit.toDouble(), requestedTermYears = term.toInt(),
-                                propertyCounty = county, propertyPrice = price.toDouble()
-                            ))
-                        }, { notice = if (it.isBlank()) "Application draft saved." else it })
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Save application draft") }
+
+                    Button(
+                        onClick = {
+                            scope.launchSafe(
+                                {
+                                    repo.saveApplication(
+                                        LoanApplication(
+                                            annualGrossIncome = income.toDouble(),
+                                            annualDebtPayments = debts.toDouble(),
+                                            deposit = deposit.toDouble(),
+                                            requestedTermYears = term.toInt(),
+                                            propertyCounty = county,
+                                            propertyPrice = price.toDouble()
+                                        )
+                                    )
+                                },
+                                {
+                                    notice = if (it.isBlank()) {
+                                        "Application draft saved."
+                                    } else {
+                                        it
+                                    }
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save application draft")
+                    }
                 }
+
                 Screen.MESSAGES -> {
-                    Text("Broker / Officer contact", style = MaterialTheme.typography.headlineSmall)
-                    Text("Messaging requires an assigned broker and a server-controlled access policy.")
-                    Field("Message", chat, singleLine = false) { chat = it }
-                    Button(onClick = { notice = "Assign an application and broker before enabling message delivery." }, modifier = Modifier.fillMaxWidth()) { Text("Send message") }
+                    Text(
+                        "Broker / Officer contact",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Text(
+                        "Messaging requires an assigned broker and a server-controlled access policy."
+                    )
+                    Field("Message", chat, singleLine = false) {
+                        chat = it
+                    }
+                    Button(
+                        onClick = {
+                            notice = "Assign an application and broker before enabling message delivery."
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Send message")
+                    }
                 }
+
                 Screen.PAYMENTS -> {
-                    Text("Payments", style = MaterialTheme.typography.headlineSmall)
-                    Text("Sandbox checkout for appraisal or application verification fees.")
-                    Text("The app must request a PaymentIntent from the Cloud Function. Never put a Stripe secret key in Android.")
-                    Button(onClick = { notice = "Configure Stripe test keys and deploy createPaymentIntent Cloud Function first." }, modifier = Modifier.fillMaxWidth()) { Text("Continue to sandbox payment") }
+                    Text(
+                        "Payments",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Text(
+                        "Sandbox checkout for appraisal or application verification fees."
+                    )
+                    Text(
+                        "The app must request a PaymentIntent from the Cloud Function. Never put a Stripe secret key in Android."
+                    )
+                    Button(
+                        onClick = {
+                            notice = "Configure Stripe test keys and deploy createPaymentIntent Cloud Function first."
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Continue to sandbox payment")
+                    }
                 }
+
                 Screen.SUPPORT -> {
-                    Text("Customer support", style = MaterialTheme.typography.headlineSmall)
-                    Field("How can we help?", support, singleLine = false) { support = it }
-                    Button(onClick = { scope.launchSafe({ repo.sendSupportRequest(SupportRequest("GENERAL", support)) }, { notice = if (it.isBlank()) "Support request submitted." else it }) }, modifier = Modifier.fillMaxWidth()) { Text("Submit support request") }
+                    Text(
+                        "Customer support",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Field("How can we help?", support, singleLine = false) {
+                        support = it
+                    }
+                    Button(
+                        onClick = {
+                            scope.launchSafe(
+                                {
+                                    repo.sendSupportRequest(
+                                        SupportRequest("GENERAL", support)
+                                    )
+                                },
+                                {
+                                    notice = if (it.isBlank()) {
+                                        "Support request submitted."
+                                    } else {
+                                        it
+                                    }
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Submit support request")
+                    }
                 }
+
                 Screen.REVIEW -> {
-                    Text("Reviews", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "Reviews",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
                     Text("Your rating: $rating / 5")
-                    Slider(value = rating.toFloat(), onValueChange = { rating = it.toInt().coerceIn(1, 5) }, valueRange = 1f..5f, steps = 3)
-                    Field("Review (optional)", review, singleLine = false) { review = it }
-                    Button(onClick = { scope.launchSafe({ repo.submitReview(ReviewInput(rating, review)) }, { notice = if (it.isBlank()) "Review submitted." else it }) }, modifier = Modifier.fillMaxWidth()) { Text("Submit review") }
+
+                    Slider(
+                        value = rating.toFloat(),
+                        onValueChange = {
+                            rating = it.toInt().coerceIn(1, 5)
+                        },
+                        valueRange = 1f..5f,
+                        steps = 3
+                    )
+
+                    Field("Review (optional)", review, singleLine = false) {
+                        review = it
+                    }
+
+                    Button(
+                        onClick = {
+                            scope.launchSafe(
+                                {
+                                    repo.submitReview(ReviewInput(rating, review))
+                                },
+                                {
+                                    notice = if (it.isBlank()) {
+                                        "Review submitted."
+                                    } else {
+                                        it
+                                    }
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Submit review")
+                    }
                 }
+
                 Screen.STATUS -> {
-                    Text("Loan lifecycle", style = MaterialTheme.typography.headlineSmall)
-                    listOf("Draft", "Submitted", "Document verification", "Property valuation", "Underwriter review", "Decision", "Funds disbursed").forEachIndexed { index, label ->
-                        ListItem(leadingContent = { Icon(if (index == 0) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked, null) }, headlineContent = { Text(label) }, supportingContent = { if (index == 0) Text("Status is illustrative until connected to a loan workflow backend.") })
+                    Text(
+                        "Loan lifecycle",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+
+                    listOf(
+                        "Draft",
+                        "Submitted",
+                        "Document verification",
+                        "Property valuation",
+                        "Underwriter review",
+                        "Decision",
+                        "Funds disbursed"
+                    ).forEachIndexed { index, label ->
+                        ListItem(
+                            leadingContent = {
+                                Icon(
+                                    if (index == 0) {
+                                        Icons.Default.RadioButtonChecked
+                                    } else {
+                                        Icons.Default.RadioButtonUnchecked
+                                    },
+                                    null
+                                )
+                            },
+                            headlineContent = { Text(label) },
+                            supportingContent = {
+                                if (index == 0) {
+                                    Text(
+                                        "Status is illustrative until connected to a loan workflow backend."
+                                    )
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -177,9 +697,36 @@ fun ALMobileApp() {
     }
 }
 
-@Composable private fun Field(label: String, value: String, singleLine: Boolean = true, onValue: (String) -> Unit) {
-    OutlinedTextField(value = value, onValueChange = onValue, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = singleLine)
+@Composable
+private fun Field(
+    label: String,
+    value: String,
+    singleLine: Boolean = true,
+    onValue: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValue,
+        label = { Text(label) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = singleLine
+    )
 }
-@Composable private fun Metric(label: String, value: String) {
-    Card { Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(label); Text(value, style = MaterialTheme.typography.titleMedium) } }
+
+@Composable
+private fun Metric(label: String, value: String) {
+    Card {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label)
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium
+            )
+        }
+    }
 }
