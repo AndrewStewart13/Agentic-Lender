@@ -33,3 +33,10 @@
 
 # Firebase credentials
 firebase-service-account.json
+
+
+# Local test files
+#  - outputs curent loan status ({"status":"Approved"})
+borrower-status-test.json
+# - outputs test broker id
+broker-assignment-test.json
