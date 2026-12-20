@@ -18,6 +18,9 @@ import ie.almobile.domain.AffordabilityCalculator
 import java.text.NumberFormat
 import java.util.Locale
 import androidx.compose.material3.ExperimentalMaterial3Api
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 
 private enum class Screen {
     HOME,
@@ -327,9 +330,14 @@ fun ALMobileApp() {
 
                             Button(
                                 onClick = {
-                                    val validDateFormat =
-                                        Regex("""\d{4}-\d{2}-\d{2}""")
-                                            .matches(dateOfBirth.trim())
+                                    val dateFormatter = DateTimeFormatter
+                                        .ofPattern("dd-MM-uuuu", Locale.UK)
+                                        .withResolverStyle(ResolverStyle.STRICT)
+
+                                    val dobForApi = runCatching {
+                                        LocalDate.parse(dateOfBirth.trim(), dateFormatter)
+                                            .format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                    }.getOrNull()
 
                                     when {
                                         firstName.isBlank() ->
@@ -338,8 +346,8 @@ fun ALMobileApp() {
                                         lastName.isBlank() ->
                                             notice = "Please enter your last name."
 
-                                        !validDateFormat ->
-                                            notice = "Enter your date of birth in YYYY-MM-DD format."
+                                        dobForApi == null ->
+                                            notice = "Enter a valid date of birth in DD-MM-YYYY format."
 
                                         email.isBlank() ->
                                             notice = "Please enter your email address."
@@ -365,10 +373,13 @@ fun ALMobileApp() {
                                                         repo.register(email, password)
                                                     }
 
+                                                    val parts = dateOfBirth.trim().split("-")
+                                                    val dobForApi = "${parts[2]}-${parts[1]}-${parts[0]}"
+
                                                     repo.registerBorrowerProfile(
                                                         firstName.trim(),
                                                         lastName.trim(),
-                                                        dateOfBirth.trim()
+                                                        dobForApi
                                                     )
                                                 },
                                                 { message ->
