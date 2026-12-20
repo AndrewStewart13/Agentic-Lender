@@ -1,4 +1,3 @@
-
 package ie.almobile.data
 
 import com.google.firebase.auth.FirebaseAuth
@@ -9,10 +8,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.UUID
-
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.UUID
 
 class FirebaseRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
@@ -95,7 +93,6 @@ class FirebaseRepository(
     private suspend fun getFirebaseIdToken(
         forceRefresh: Boolean = false
     ): String {
-
         val user = auth.currentUser
             ?: error("Please sign in first.")
 
@@ -181,7 +178,7 @@ class FirebaseRepository(
                     )
                 )
 
-                error(message)
+                throw IllegalStateException(message)
             }
 
             response
@@ -239,13 +236,23 @@ class FirebaseRepository(
                     it.readText()
                 }.orEmpty()
 
-            val response = JSONObject(responseText.ifBlank { "{}" })
+            val response = try {
+                JSONObject(responseText.ifBlank { "{}" })
+            } catch (e: Exception) {
+                throw IllegalStateException(
+                    "The server returned an invalid response.",
+                    e
+                )
+            }
 
             if (responseCode !in 200..299) {
-                error(
+                throw IllegalStateException(
                     response.optString(
                         "message",
-                        "Request failed. HTTP $responseCode"
+                        response.optString(
+                            "error",
+                            "Request failed. HTTP $responseCode"
+                        )
                     )
                 )
             }
@@ -266,7 +273,6 @@ class FirebaseRepository(
         lastName: String,
         dateOfBirth: String
     ) {
-
         require(firstName.isNotBlank()) {
             "Please enter your first name."
         }
@@ -309,12 +315,12 @@ class FirebaseRepository(
     }
 
     // ---------------------------------------------------------
-    // SAVE LOAN APPLICATION
+    // SAVE LOAN APPLICATION AS A DRAFT
     // ---------------------------------------------------------
 
     suspend fun saveApplication(
         app: LoanApplication,
-        aprPercent: Double = 4.0,
+        aprPercent: Double = app.aprPercent,
         loanType: String = DEFAULT_LOAN_TYPE
     ): String {
 
@@ -362,85 +368,217 @@ class FirebaseRepository(
             "Loan type is required."
         }
 
-        val applicationId = UUID.randomUUID().toString()
+        val applicationId = app.id.ifBlank {
+            UUID.randomUUID().toString()
+        }
 
-        val applicationData = hashMapOf<String, Any>(
-            "id" to applicationId,
-            "ownerUid" to uid,
-            "annualGrossIncome" to app.annualGrossIncome,
-            "annualDebtPayments" to app.annualDebtPayments,
-            "deposit" to app.deposit,
-            "propertyPrice" to app.propertyPrice,
-            "requestedTermYears" to app.requestedTermYears,
-            "propertyCounty" to app.propertyCounty.trim(),
-            "loanType" to loanType.trim(),
-            "aprPercent" to aprPercent,
-            "status" to "DRAFT",
-            "createdAtEpochMs" to System.currentTimeMillis()
-        )
-
-        applicationData["propertyFloorAreaSqM"] =
-            app.propertyFloorAreaSqM
-
-        applicationData["propertyBedrooms"] =
-            app.propertyBedrooms
-
-        applicationData["propertyType"] =
-            app.propertyType
-
-        applicationData["berRating"] =
-            app.berRating
-
-        db.collection(USERS_COLLECTION)
+        val applicationRef = db.collection(USERS_COLLECTION)
             .document(uid)
             .collection(APPLICATIONS_COLLECTION)
             .document(applicationId)
-            .set(applicationData)
-            .await()
+
+        val now = System.currentTimeMillis()
+
+        // Use a transaction so an existing submitted application
+        // cannot accidentally be overwritten as a new draft.
+        db.runTransaction { transaction ->
+
+            val existingSnapshot = transaction.get(applicationRef)
+
+            if (existingSnapshot.exists()) {
+                val existingStatus =
+                    existingSnapshot.getString("status") ?: "DRAFT"
+
+                require(existingStatus == "DRAFT") {
+                    "This application is no longer a draft and cannot be overwritten."
+                }
+            }
+
+            val originalCreatedAt =
+                existingSnapshot.getLong("createdAtEpochMs") ?: app.createdAtEpochMs
+
+            val applicationData = hashMapOf<String, Any>(
+                "id" to applicationId,
+                "ownerUid" to uid,
+                "annualGrossIncome" to app.annualGrossIncome,
+                "annualDebtPayments" to app.annualDebtPayments,
+                "deposit" to app.deposit,
+                "propertyPrice" to app.propertyPrice,
+                "requestedTermYears" to app.requestedTermYears,
+                "propertyCounty" to app.propertyCounty.trim(),
+                "loanType" to loanType.trim(),
+                "aprPercent" to aprPercent,
+                "status" to "DRAFT",
+                "createdAtEpochMs" to originalCreatedAt,
+                "updatedAtEpochMs" to now,
+                "propertyFloorAreaSqM" to app.propertyFloorAreaSqM,
+                "propertyBedrooms" to app.propertyBedrooms,
+                "propertyType" to app.propertyType,
+                "berRating" to app.berRating
+            )
+
+            transaction.set(applicationRef, applicationData)
+
+            true
+        }.await()
 
         return applicationId
     }
 
-
+    // ---------------------------------------------------------
+    // SUBMIT EXISTING DRAFT TO AL-CORE
+    // ---------------------------------------------------------
 
     suspend fun submitLoanApplication(
-        app: LoanApplication
+        applicationId: String
     ): String {
 
         val uid = currentUid()
             ?: error("Please sign in first.")
 
-        require(app.propertyPrice > app.deposit) {
-            "Property price must be greater than the deposit."
+        require(applicationId.isNotBlank()) {
+            "Application ID is required."
         }
 
-        require(app.requestedTermYears in 1..50) {
+        val draftRef = db.collection(USERS_COLLECTION)
+            .document(uid)
+            .collection(APPLICATIONS_COLLECTION)
+            .document(applicationId)
+
+        /*
+         * Allocate and persist one stable loan ID.
+         *
+         * DRAFT -> SUBMITTING
+         *
+         * If the app closes or the network fails, a retry uses
+         * the same submissionLoanId rather than creating a new one.
+         */
+        val submissionData = db.runTransaction { transaction ->
+
+            val snapshot = transaction.get(draftRef)
+
+            require(snapshot.exists()) {
+                "This application could not be found."
+            }
+
+            val draft = snapshot.data
+                ?: error("Unable to read your application.")
+
+            require(draft["ownerUid"] == uid) {
+                "You are not authorised to submit this application."
+            }
+
+            val currentStatus =
+                draft["status"] as? String ?: "DRAFT"
+
+            // If already submitted, return the existing loan ID.
+            if (currentStatus == "SUBMITTED") {
+                val existingLoanId = draft["loanId"] as? String
+                    ?: error("Submitted application is missing its loan ID.")
+
+                return@runTransaction mapOf(
+                    "status" to "SUBMITTED",
+                    "loanId" to existingLoanId
+                )
+            }
+
+            require(
+                currentStatus == "DRAFT" ||
+                        currentStatus == "SUBMITTING"
+            ) {
+                "This application cannot currently be submitted."
+            }
+
+            val loanId = draft["submissionLoanId"] as? String
+                ?: UUID.randomUUID().toString()
+
+            transaction.update(
+                draftRef,
+                mapOf(
+                    "status" to "SUBMITTING",
+                    "submissionLoanId" to loanId,
+                    "updatedAtEpochMs" to System.currentTimeMillis()
+                )
+            )
+
+            draft + mapOf(
+                "status" to "SUBMITTING",
+                "submissionLoanId" to loanId
+            )
+
+        }.await()
+
+        // A repeat call after successful submission returns the
+        // already-created loan ID without calling the backend again.
+        if (submissionData["status"] == "SUBMITTED") {
+            return submissionData["loanId"] as String
+        }
+
+        val loanId = submissionData["submissionLoanId"] as? String
+            ?: error("Unable to generate a loan ID.")
+
+        val propertyPrice = (submissionData["propertyPrice"] as? Number)
+            ?.toDouble()
+            ?: error("Property price is missing.")
+
+        val deposit = (submissionData["deposit"] as? Number)
+            ?.toDouble()
+            ?: error("Deposit is missing.")
+
+        val termYears = (submissionData["requestedTermYears"] as? Number)
+            ?.toInt()
+            ?: error("Mortgage term is missing.")
+
+        val aprPercent = (submissionData["aprPercent"] as? Number)
+            ?.toDouble()
+            ?: 4.0
+
+        require(
+            propertyPrice.isFinite() &&
+                    deposit.isFinite() &&
+                    propertyPrice > deposit &&
+                    deposit >= 0.0
+        ) {
+            "Please check your property price and deposit."
+        }
+
+        require(termYears in 1..50) {
             "Mortgage term must be between 1 and 50 years."
         }
 
-        // Calculate the loan principal in cents.
-        val principalCents = BigDecimal.valueOf(app.propertyPrice)
-            .subtract(BigDecimal.valueOf(app.deposit))
+        require(aprPercent.isFinite() && aprPercent in 0.0..100.0) {
+            "Invalid APR."
+        }
+
+        val loanType = when (
+            (submissionData["loanType"] as? String)
+                ?.uppercase() ?: DEFAULT_LOAN_TYPE
+        ) {
+            "MORTGAGE" -> "Mortgage"
+            "HELOC" -> "HELOC"
+            else -> error("Unsupported loan type.")
+        }
+
+        // Convert the loan principal to cents.
+        val principalCents = BigDecimal.valueOf(propertyPrice)
+            .subtract(BigDecimal.valueOf(deposit))
             .setScale(2, RoundingMode.HALF_UP)
             .movePointRight(2)
             .toBigIntegerExact()
             .toString()
 
         // Convert APR percentage into basis points.
-        // Example: 4.0% becomes 400 basis points.
-        val aprBps = BigDecimal.valueOf(app.aprPercent)
+        val aprBps = BigDecimal.valueOf(aprPercent)
             .movePointRight(2)
             .intValueExact()
-
-        val loanId = UUID.randomUUID().toString()
 
         val requestBody = JSONObject().apply {
             put("loanId", loanId)
             put("borrowerUid", uid)
-            put("loanType", "Mortgage")
+            put("loanType", loanType)
             put("principalAmount", principalCents)
             put("aprBps", aprBps)
-            put("termMonths", app.requestedTermYears * 12)
+            put("termMonths", termYears * 12)
         }
 
         val token = getFirebaseIdToken()
@@ -455,20 +593,31 @@ class FirebaseRepository(
             error(
                 response.optString(
                     "message",
-                    "Could not submit your mortgage application."
+                    "Could not submit your application."
                 )
             )
         }
 
         val returnedLoanId = response.optString("loanId")
 
-        if (returnedLoanId.isBlank() || returnedLoanId == "null") {
-            error("The server did not return a valid loan ID.")
+        require(returnedLoanId == loanId) {
+            "The server returned an unexpected loan ID."
         }
+
+        // Backend has confirmed the loan. Update the SAME document.
+        val submittedAt = System.currentTimeMillis()
+
+        draftRef.update(
+            mapOf(
+                "status" to "SUBMITTED",
+                "loanId" to returnedLoanId,
+                "submittedAtEpochMs" to submittedAt,
+                "updatedAtEpochMs" to submittedAt
+            )
+        ).await()
 
         return returnedLoanId
     }
-
 
     // ---------------------------------------------------------
     // RETRIEVE APPLICATIONS
@@ -485,8 +634,8 @@ class FirebaseRepository(
             .get()
             .await()
 
-        return snapshot.documents.mapNotNull {
-            it.data
+        return snapshot.documents.mapNotNull { document ->
+            document.data
         }
     }
 
@@ -539,17 +688,17 @@ class FirebaseRepository(
         val uid = currentUid()
             ?: error("Please sign in first.")
 
-        db.collection(USERS_COLLECTION)
+        val applicationRef = db.collection(USERS_COLLECTION)
             .document(uid)
             .collection(APPLICATIONS_COLLECTION)
             .document(applicationId)
-            .update(
-                mapOf(
-                    "status" to status.trim(),
-                    "updatedAtEpochMs" to System.currentTimeMillis()
-                )
+
+        applicationRef.update(
+            mapOf(
+                "status" to status.trim(),
+                "updatedAtEpochMs" to System.currentTimeMillis()
             )
-            .await()
+        ).await()
     }
 
     // ---------------------------------------------------------
@@ -569,16 +718,13 @@ class FirebaseRepository(
             "Invalid payment type."
         }
 
-        // Get the authenticated Firebase user's ID token.
         val token = getFirebaseIdToken()
 
-        // Prepare the payment request.
         val requestBody = JSONObject().apply {
             put("applicationId", applicationId)
             put("paymentType", paymentType)
         }
 
-        // Send the request directly to AL-Core.
         val response = postJson(
             "$API_BASE_URL/api/payments/create-intent",
             requestBody,
@@ -609,7 +755,6 @@ class FirebaseRepository(
             "paymentType" to response.getString("paymentType")
         )
     }
-
 
     // ---------------------------------------------------------
     // RETRIEVE PAYMENT STATUS FROM AL-CORE BACKEND
@@ -701,7 +846,6 @@ class FirebaseRepository(
             .await()
     }
 
-
     // ---------------------------------------------------------
     // MESSAGING - AL-CORE BACKEND
     // ---------------------------------------------------------
@@ -758,7 +902,4 @@ class FirebaseRepository(
         return response.messageId
             ?: error("The server did not return a message ID.")
     }
-
-
-
 }

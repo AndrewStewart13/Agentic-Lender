@@ -19,11 +19,11 @@ data class LoanApplication(
     val propertyType: String = "",
     val berRating: String = "",
 
-    // Indicative APR shown when the draft was created.
-    // The backend must determine the actual lending APR.
+    // Indicative only
     val aprPercent: Double = 4.0,
 
-    val createdAtEpochMs: Long = System.currentTimeMillis()
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
 )
 
 data class AffordabilityInput(
